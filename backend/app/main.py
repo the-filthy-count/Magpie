@@ -374,9 +374,38 @@ def create_app(config_dir=None, roots=None, start_queue=True):
         if until:
             clauses.append('created_at<=?'); args.append(until+'T23:59:59.999999+00:00')
         return store.all('SELECT * FROM jobs' + (' WHERE '+' AND '.join(clauses) if clauses else '')+' ORDER BY seq DESC LIMIT ? OFFSET ?', (*args, max(1,min(limit,500)), max(0,offset)))
+    def cleanup_protection(db):
+        protected = [r[0] for r in db.execute('SELECT path FROM destinations UNION SELECT destination_path FROM jobs')]
+        staged = list(db.execute("SELECT id,staging_path FROM jobs WHERE staging_path IS NOT NULL AND staging_path<>''"))
+        return protected, staged, {}
+
+    def cleanup_job_staging(db, row, protection=None):
+        if not row.get('staging_path'):
+            return
+        from app.downloads.staging import remove_job_staging
+        protected, staged, cache = protection or cleanup_protection(db)
+        others = [r['staging_path'] for r in staged if r['id'] != row['id']]
+        try:
+            remove_job_staging(row, config['roots'], protected, others, path_cache=cache)
+        except (OSError, ValueError, RuntimeError):
+            raise HTTPException(409, 'Staging files could not be safely removed. Check mounts and permissions, then retry. History has been kept.')
+
     @app.delete('/api/downloads', dependencies=[Depends(auth)])
     def clear_history():
-        store.execute("DELETE FROM jobs WHERE status NOT IN ('queued','downloading')")
+        with store.lock:
+            # Commit deletion intent before touching files. A crash or cleanup
+            # failure must leave records that cannot restart as downloads.
+            with store.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                rows = [dict(row) for row in db.execute("SELECT * FROM jobs WHERE status NOT IN ('queued','downloading')")]
+                db.execute("UPDATE jobs SET cleanup_pending=1,error=? WHERE status NOT IN ('queued','downloading')",
+                           ('Deletion pending: retry deleting this job to finish removing its staging files.',))
+            with store.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                protection = cleanup_protection(db)
+                for row in rows:
+                    cleanup_job_staging(db, row, protection)
+                db.execute("DELETE FROM jobs WHERE cleanup_pending=1 AND status NOT IN ('queued','downloading')")
         return {'ok': True}
     @app.get('/api/downloads/{ident}', response_model=JobView, dependencies=[Depends(auth)])
     def job_details(ident: str):
@@ -390,6 +419,8 @@ def create_app(config_dir=None, roots=None, start_queue=True):
             if not existing:
                 raise HTTPException(404, 'Download not found')
             row = dict(existing)
+            if row['cleanup_pending']:
+                raise HTTPException(409, 'Deletion is pending; retry deleting this job')
             if row['status'] in ('completed', 'partially_complete') or (row['status'] == 'downloading' and row['phase'] == 'publishing'):
                 raise HTTPException(409, 'Filename tags are locked once publication starts')
             baseline = row.get('filename_baseline') or json.dumps(dict(custom_fields=json.loads(row['custom_fields']), filename_position=row['filename_position']))
@@ -405,8 +436,9 @@ def create_app(config_dir=None, roots=None, start_queue=True):
 
     @app.patch('/api/downloads/{ident}/password', response_model=JobView, dependencies=[Depends(auth)])
     def download_password(ident: str, body: DownloadPasswordPatch):
-        get_job(ident)
-        changed = store.execute("UPDATE jobs SET download_password=? WHERE id=? AND status IN ('queued','failed','cancelled','interrupted')",
+        if get_job(ident)['cleanup_pending']:
+            raise HTTPException(409, 'Deletion is pending; retry deleting this job')
+        changed = store.execute("UPDATE jobs SET download_password=? WHERE id=? AND status IN ('queued','failed','cancelled','interrupted') AND cleanup_pending=0",
                                 (body.password.get_secret_value() if body.password is not None else None, ident))
         if not changed:
             raise HTTPException(409, 'Cancel the active download before changing its password; completed jobs cannot be changed')
@@ -421,33 +453,51 @@ def create_app(config_dir=None, roots=None, start_queue=True):
         return {'ok': True}
     @app.post('/api/downloads/{ident}/finish-available', response_model=JobView, dependencies=[Depends(auth)])
     def finish_available(ident: str):
-        row = get_job(ident)
-        if row['status'] != 'failed' or not row.get('staging_path'):
-            raise HTTPException(409, 'Only failed jobs with In Progress storage can finish with available files')
-        destination_path(row['destination_path'], config['roots'])
-        from app.downloads.staging import prepare_staging
-        prepare_staging(row['staging_path'], row['destination_path'], config['roots'])
-        changed = store.execute("UPDATE jobs SET status='queued',finish_available=1,error=NULL,completed_at=NULL,cancel_requested=0,seq=(SELECT COALESCE(MAX(seq),0)+1 FROM jobs) WHERE id=? AND status='failed'", (ident,))
-        if not changed:
-            raise HTTPException(409, 'Job state changed; refresh and try again')
+        with store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            existing = db.execute('SELECT * FROM jobs WHERE id=?', (ident,)).fetchone()
+            if not existing:
+                raise HTTPException(404, 'Download not found')
+            row = dict(existing)
+            if row['cleanup_pending']:
+                raise HTTPException(409, 'Deletion is pending; retry deleting this job')
+            if row['status'] != 'failed' or not row.get('staging_path'):
+                raise HTTPException(409, 'Only failed jobs with In Progress storage can finish with available files')
+            destination_path(row['destination_path'], config['roots'])
+            from app.downloads.staging import prepare_staging
+            prepare_staging(row['staging_path'], row['destination_path'], config['roots'])
+            db.execute("UPDATE jobs SET status='queued',finish_available=1,error=NULL,completed_at=NULL,cancel_requested=0,seq=(SELECT COALESCE(MAX(seq),0)+1 FROM jobs) WHERE id=?", (ident,))
         return get_job(ident)
 
     @app.post('/api/downloads/{ident}/retry', response_model=JobView, dependencies=[Depends(auth)])
     def retry(ident: str):
         row = get_job(ident)
+        if row['cleanup_pending']:
+            raise HTTPException(409, 'Deletion is pending; retry deleting this job')
         # URL DNS and original filesystem snapshot are revalidated at retry and execution.
         validate_url(row['url'])
         destination_path(row['destination_path'], config['roots'])
-        changed = store.execute("UPDATE jobs SET status='queued',finish_available=0,created_at=?,started_at=NULL,completed_at=NULL,error=NULL,files=0,skipped=0,previously_downloaded=0,bytes=0,speed=NULL,current_filename=NULL,file_bytes=NULL,file_total=NULL,total_files=NULL,cancel_requested=0,seq=(SELECT COALESCE(MAX(seq),0)+1 FROM jobs) WHERE id=? AND status IN ('failed','cancelled','interrupted')", (now(),ident))
+        changed = store.execute("UPDATE jobs SET status='queued',finish_available=0,created_at=?,started_at=NULL,completed_at=NULL,error=NULL,files=0,skipped=0,previously_downloaded=0,bytes=0,speed=NULL,current_filename=NULL,file_bytes=NULL,file_total=NULL,total_files=NULL,cancel_requested=0,seq=(SELECT COALESCE(MAX(seq),0)+1 FROM jobs) WHERE id=? AND status IN ('failed','cancelled','interrupted') AND cleanup_pending=0", (now(),ident))
         if not changed:
             raise HTTPException(409, 'Only failed, cancelled or interrupted jobs may be retried')
         return get_job(ident)
     @app.delete('/api/downloads/{ident}', dependencies=[Depends(auth)])
     def remove(ident: str):
-        row = get_job(ident)
-        changed = store.execute("DELETE FROM jobs WHERE id=? AND status NOT IN ('queued','downloading')", (ident,))
-        if not changed:
-            raise HTTPException(409, 'Cancel the download before removing it')
+        with store.lock:
+            with store.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                existing = db.execute('SELECT * FROM jobs WHERE id=?', (ident,)).fetchone()
+                if not existing:
+                    raise HTTPException(404, 'Download not found')
+                row = dict(existing)
+                if row['status'] in ('queued', 'downloading'):
+                    raise HTTPException(409, 'Cancel the download before removing it')
+                db.execute('UPDATE jobs SET cleanup_pending=1,error=? WHERE id=?',
+                           ('Deletion pending: retry deleting this job to finish removing its staging files.', ident))
+            with store.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                cleanup_job_staging(db, row)
+                db.execute('DELETE FROM jobs WHERE id=?', (ident,))
         return {'ok': True}
     @app.get('/api/network', response_model=NetworkView, dependencies=[Depends(auth)])
     async def network_info():
@@ -550,9 +600,9 @@ def create_app(config_dir=None, roots=None, start_queue=True):
                 if not valid:
                     yield 'event: expired\ndata: {}\n\n'
                     break
-                current = {'downloads': store.all('SELECT id,status,phase,engine,engine_extractor,files,skipped,previously_downloaded,finish_available,(download_password IS NOT NULL) AS has_password,total_files,bytes,speed,current_filename,file_bytes,file_total,error,custom_fields,filename_position FROM jobs ORDER BY seq DESC LIMIT 200')}
+                current = {'downloads': store.all('SELECT id,status,phase,engine,engine_extractor,files,skipped,previously_downloaded,finish_available,cleanup_pending,(download_password IS NOT NULL) AS has_password,total_files,bytes,speed,current_filename,file_bytes,file_total,error,custom_fields,filename_position FROM jobs ORDER BY seq DESC LIMIT 200')}
                 from app.core.progress import progress_fields
-                current['downloads'] = [{**row, 'has_password': bool(row['has_password']), 'custom_fields': json.loads(row['custom_fields']), **progress_fields(row)} for row in current['downloads']]
+                current['downloads'] = [{**row, 'has_password': bool(row['has_password']), 'cleanup_pending': bool(row['cleanup_pending']), 'custom_fields': json.loads(row['custom_fields']), **progress_fields(row)} for row in current['downloads']]
                 encoded = json.dumps(current)
                 if encoded != previous:
                     yield 'event: update\ndata: ' + encoded + '\n\n'

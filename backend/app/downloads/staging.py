@@ -182,3 +182,62 @@ def remove_published_sources(source, inventory):
                 os.close(fd)
     finally:
         os.close(root_fd)
+
+
+def remove_job_staging(row, roots, protected_paths=(), other_staging_paths=(), path_cache=None):
+    """Remove only this job's confined staging tree, never its published media."""
+    value = row.get('staging_path')
+    if not value:
+        return
+    def canonical(value):
+        key = str(value)
+        if path_cache is None:
+            return Path(key).resolve()
+        if key not in path_cache:
+            path_cache[key] = Path(key).resolve()
+        return path_cache[key]
+    ident = row['id']
+    path = Path(value)
+    if (not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', ident) or not path.is_absolute()
+            or '..' in path.parts or path.name != ident or canonical(path) != path):
+        raise ValueError('Unsafe staging cleanup path')
+    if any(path == Path(root) for root in roots):
+        raise ValueError('Cannot remove a permitted download root')
+    matches = [Path(root) for root in roots if path.is_relative_to(root) and path != Path(root)]
+    if not matches:
+        raise ValueError('Staging cleanup is outside its permitted root')
+    root = max(matches, key=lambda item: len(item.parts))
+    parts = path.relative_to(root).parts
+    parent = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for part in parts[:-1]:
+            try:
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            except FileNotFoundError:
+                return  # Previously cleaned; do not recreate anything.
+            os.close(parent)
+            parent = child
+        try:
+            import stat
+            entry = os.stat(parts[-1], dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        if not stat.S_ISDIR(entry.st_mode):
+            raise ValueError('Staging cleanup target is not a directory')
+        # A destination may have been configured or moved since the job started.
+        # Also protect snapshots of older destinations and other jobs' staging.
+        for target in (row['destination_path'], *protected_paths):
+            if canonical(target).is_relative_to(path):
+                raise ValueError('Staging cleanup would include a published destination')
+        for target in other_staging_paths:
+            other = canonical(target)
+            if other.is_relative_to(path) or path.is_relative_to(other):
+                raise ValueError('Staging cleanup overlaps another job')
+        import shutil
+        if not shutil.rmtree.avoids_symlink_attacks:
+            raise RuntimeError('Safe staging cleanup is unavailable on this platform')
+        # fd-based rmtree unlinks symlinks inside the tree without following
+        # them, and rejects a top-level symlink swapped in after validation.
+        shutil.rmtree(parts[-1], dir_fd=parent)
+    finally:
+        os.close(parent)

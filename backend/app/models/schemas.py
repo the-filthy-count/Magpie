@@ -211,6 +211,7 @@ class JobView(BaseModel):
     custom_fields: dict[str,str] = Field(default_factory=dict)
     filename_position: Literal['start','end'] = 'start'
     phase: Literal['downloading','counting','processing','publishing','incomplete'] = 'downloading'
+    cleanup_pending: bool = False
     has_password: bool = False
 
     @model_validator(mode='before')

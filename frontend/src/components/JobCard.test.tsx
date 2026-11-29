@@ -22,3 +22,10 @@ it('separates previously downloaded files from deliberately skipped items',()=>{
  render(<JobCard job={{...job,previously_downloaded:7,skipped:1}} action={vi.fn()}/>);
  expect(screen.getByText(/7 previously downloaded/)).toHaveTextContent('1 skipped');
 });
+it('offers cleanup rather than retry when deletion is pending',()=>{
+ render(<JobCard job={{...job,cleanup_pending:true}} action={vi.fn()}/>);
+ expect(screen.getByText('Deletion pending')).toBeTruthy();
+ expect(screen.queryByRole('button',{name:'Retry download'})).toBeNull();
+ expect(screen.queryByRole('button',{name:'Finish with available files'})).toBeNull();
+ expect(screen.getByRole('button',{name:'Delete job and staging files'})).toBeTruthy();
+});

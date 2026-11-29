@@ -62,7 +62,7 @@ export default function HistoryPage({
             A little collecting history<span>.</span>
           </h1>
           <p>
-            Your downloads, past and present. Removing history keeps your files.
+            Deleting jobs also removes their In Progress files. Published files are kept.
           </p>
         </div>
         <button
@@ -70,12 +70,17 @@ export default function HistoryPage({
           onClick={async () => {
             if (
               confirm(
-                "Clear all finished download history? Your media and archives will be kept.",
+                "Clear all finished jobs and delete their In Progress files? Published media and archives will be kept.",
               )
             ) {
-              await api("/downloads", "DELETE");
-              reload();
-              notify("History cleared. Your files are safe.");
+              try {
+                await api("/downloads", "DELETE");
+                notify("History and staging files cleared. Published files kept.");
+              } catch(e) {
+                notify((e as Error).message);
+              } finally {
+                reload();
+              }
             }
           }}
         >

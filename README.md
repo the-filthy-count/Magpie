@@ -50,7 +50,7 @@ Keep the upstream port private. Secure cookies require HTTPS in the browser. Sam
 
 ### Changing mounts
 
-Add a Docker bind mount and include its **container path** in `MAGPIE_DOWNLOAD_ROOTS` (colon separated), then recreate the container. In the UI, add a destination inside one of these roots. The web application cannot browse your host filesystem or add Docker mounts. Destination paths can be edited when no queued or downloading jobs use that destination. Select an existing writable folder under a permitted root. Changing the path starts a fresh archive for new jobs; old jobs retain their original path and archive for retries. No media is moved or deleted. Jobs snapshot the selected name/path, so later renaming does not reroute queued work. Active destinations cannot be removed. Removing destinations or clearing history never removes media or archives.
+Add a Docker bind mount and include its **container path** in `MAGPIE_DOWNLOAD_ROOTS` (colon separated), then recreate the container. In the UI, add a destination inside one of these roots. The web application cannot browse your host filesystem or add Docker mounts. Destination paths can be edited when no queued or downloading jobs use that destination. Select an existing writable folder under a permitted root. Changing the path starts a fresh archive for new jobs; old jobs retain their original path and archive for retries. No media is moved or deleted. Jobs snapshot the selected name/path, so later renaming does not reroute queued work. Active destinations cannot be removed. Removing destinations never removes media or archives. Deleting jobs or clearing history also deletes their per-job In Progress files; published media and archive databases are kept. Automatic history expiry retains entries while their staging folders remain.
 
 ## How downloads work
 
@@ -96,10 +96,10 @@ Protected, Pydantic-validated JSON REST endpoints use the same administrator ses
 | Endpoint | Purpose |
 | --- | --- |
 | `GET/POST /api/downloads` | Filter/list jobs, enqueue a URL with `destination_id` |
-| `GET/DELETE /api/downloads/{id}` | Details / remove terminal history |
+| `GET/DELETE /api/downloads/{id}` | Details / delete terminal job and its staging |
 | `POST /api/downloads/{id}/cancel` | Cancel queued/running job |
 | `POST /api/downloads/{id}/retry` | Retry failed/cancelled/interrupted job |
-| `DELETE /api/downloads` | Clear terminal history, preserve media |
+| `DELETE /api/downloads` | Clear terminal history and staging, preserve published media |
 | `GET/POST /api/destinations` | List/add configured destinations |
 | `PATCH/DELETE /api/destinations/{id}` | Rename/change default/remove unused destination |
 | `GET/PATCH /api/settings` | Read/validate settings |

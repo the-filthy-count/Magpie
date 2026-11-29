@@ -154,11 +154,10 @@ archived media; it does not create another copy or rename existing files.
 
 ## Delete history
 
-Existing API tokens can delete terminal jobs: completed, failed, cancelled or
+Existing API tokens can delete terminal jobs: completed, partially complete, failed, cancelled or
 interrupted. Removing one entry returns 200 with `{"ok":true}`; active jobs return
 409 and unknown IDs return 404. Clearing all history returns 200 and leaves queued
-and downloading jobs untouched. Downloaded files and archive databases are never
-deleted. Bearer requests do not require a CSRF token.
+and downloading jobs untouched. Job deletion and clearing history remove each selected job's In Progress directory, including partial files and completed but unpublished files. Published media and archive databases are kept. Cleanup is confined to the saved job directory under the permitted roots; symlink escapes, published destinations and other jobs are protected. If cleanup fails, the API returns `409` and keeps the history record for retry. A bulk cleanup can have removed some selected staging files before a failure; its records remain so cleanup can be retried. Deletion intent is persisted as `cleanup_pending: true` before any files are removed. These entries display **Deletion pending**, cannot be retried as downloads or published, and are excluded from automatic restart recovery and history expiry. Retry DELETE to finish cleanup. Automatic history expiry retains entries while staging folders remain, rather than orphaning or silently deleting their files. Bearer requests do not require a CSRF token.
 
 ```sh
 # Delete one finished history entry

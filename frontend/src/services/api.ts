@@ -42,6 +42,7 @@ export type Job = {
   phase?: 'downloading' | 'counting' | 'processing' | 'publishing' | 'incomplete';
   finish_available?: boolean;
   has_password?: boolean;
+  cleanup_pending?: boolean;
   staging_path?: string | null;
   file_progress_percent?: number | null;
   album_progress_percent?: number | null;

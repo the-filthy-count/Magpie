@@ -169,7 +169,7 @@ export default function SettingsPage({
                     }
                   />
                   <small>
-                    Set to 0 to keep forever. Media and archives are kept.
+                    0 keeps history forever. Entries with staging folders are retained.
                   </small>
                 </label>
               </>

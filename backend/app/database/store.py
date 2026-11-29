@@ -47,6 +47,8 @@ class Store:
                 if name not in columns:
                     db.execute(f'ALTER TABLE jobs ADD COLUMN {name} TEXT')
             Path(self.path).chmod(0o600)
+            if 'cleanup_pending' not in columns:
+                db.execute('ALTER TABLE jobs ADD COLUMN cleanup_pending INTEGER NOT NULL DEFAULT 0')
             if 'download_password' not in columns:
                 db.execute('ALTER TABLE jobs ADD COLUMN download_password TEXT')
             if 'previously_downloaded' not in columns:

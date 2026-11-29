@@ -45,7 +45,7 @@ export default function JobCard({
             {j.status === "downloading" && (
               <LoaderCircle className="spin" size={11} />
             )}{" "}
-            {j.status === 'partially_complete' || (j.status === 'completed' && j.finish_available) ? 'Partially complete' : j.status === 'downloading' && j.phase === 'counting' ? 'Counting files' : j.status === 'downloading' && j.phase === 'processing' ? 'Processing' : j.status === 'downloading' && j.phase === 'publishing' ? 'Publishing' : j.status.charAt(0).toUpperCase() + j.status.slice(1)}
+            {j.cleanup_pending ? 'Deletion pending' : j.status === 'partially_complete' || (j.status === 'completed' && j.finish_available) ? 'Partially complete' : j.status === 'downloading' && j.phase === 'counting' ? 'Counting files' : j.status === 'downloading' && j.phase === 'processing' ? 'Processing' : j.status === 'downloading' && j.phase === 'publishing' ? 'Publishing' : j.status.charAt(0).toUpperCase() + j.status.slice(1)}
           </span>
         </div>
         <div className="job-url" title={j.url}>
@@ -72,8 +72,8 @@ export default function JobCard({
 
       </div>
       <div className="job-actions">
-        {["queued","failed","cancelled","interrupted"].includes(j.status) && <button type="button" className="icon-button" title={j.has_password ? "Replace download password" : "Set download password"} aria-label="Set download password" onClick={()=>setEditingPassword(true)}><KeyRound size={16}/></button>}
-        {j.status === 'failed' && j.staging_path && <button className="icon-button" title="Finish with available files" aria-label="Finish with available files" onClick={()=>action('/downloads/'+j.id+'/finish-available')}><FolderOutput size={17}/></button>}
+        {!j.cleanup_pending && ["queued","failed","cancelled","interrupted"].includes(j.status) && <button type="button" className="icon-button" title={j.has_password ? "Replace download password" : "Set download password"} aria-label="Set download password" onClick={()=>setEditingPassword(true)}><KeyRound size={16}/></button>}
+        {!j.cleanup_pending && j.status === 'failed' && j.staging_path && <button className="icon-button" title="Finish with available files" aria-label="Finish with available files" onClick={()=>action('/downloads/'+j.id+'/finish-available')}><FolderOutput size={17}/></button>}
         {active(j) && <button type="button" className="icon-button" title={j.phase==='publishing' ? 'Tags are locked while publishing' : 'Edit filename tag'} aria-label="Edit filename tag" disabled={j.phase==='publishing'} onClick={()=>setEditingTag(true)}><Tags size={16}/></button>}
         {active(j) ? (
           <button
@@ -84,7 +84,7 @@ export default function JobCard({
           >
             <X size={16} />
           </button>
-        ) : ["failed", "cancelled", "interrupted"].includes(j.status) ? (
+        ) : !j.cleanup_pending && ["failed", "cancelled", "interrupted"].includes(j.status) ? (
           <button
             className="icon-button"
             title="Retry download"
@@ -105,8 +105,8 @@ export default function JobCard({
         {!active(j) && (
           <button
             className="icon-button"
-            title="Remove from history"
-            aria-label="Remove from history"
+            title="Delete job and staging files"
+            aria-label="Delete job and staging files"
             onClick={() => action("/downloads/" + j.id, "DELETE")}
           >
             <Trash2 size={15} />

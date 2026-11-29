@@ -46,7 +46,7 @@ class Queue:
     async def start(self):
         self.store.execute("UPDATE jobs SET status='interrupted', completed_at=?, error='Application restarted during download', speed=NULL WHERE status='downloading'", (now(),))
         if self.store.get('settings').get('resume_interrupted'):
-            self.store.execute("UPDATE jobs SET status='queued',started_at=NULL,completed_at=NULL,error=NULL,files=0,skipped=0,previously_downloaded=0,bytes=0,speed=NULL,current_filename=NULL,file_bytes=NULL,file_total=NULL,total_files=NULL,cancel_requested=0 WHERE status='interrupted'")
+            self.store.execute("UPDATE jobs SET status='queued',started_at=NULL,completed_at=NULL,error=NULL,files=0,skipped=0,previously_downloaded=0,bytes=0,speed=NULL,current_filename=NULL,file_bytes=NULL,file_total=NULL,total_files=NULL,cancel_requested=0 WHERE status='interrupted' AND cleanup_pending=0")
         self.task = asyncio.create_task(self.schedule())
     async def stop(self):
         self.stopping = True
@@ -71,7 +71,19 @@ class Queue:
                     self.last_cleanup = time.monotonic()
                     if settings['retention_days']:
                         cutoff = (datetime.now(timezone.utc) - timedelta(days=settings['retention_days'])).isoformat()
-                        self.store.execute("DELETE FROM jobs WHERE status NOT IN ('queued','downloading') AND completed_at < ?", (cutoff,))
+                        with self.store.db() as db:
+                            db.execute('BEGIN IMMEDIATE')
+                            for expired in db.execute("SELECT id,staging_path FROM jobs WHERE status NOT IN ('queued','downloading') AND completed_at < ? AND cleanup_pending=0", (cutoff,)).fetchall():
+                                if expired['staging_path']:
+                                    try:
+                                        Path(expired['staging_path']).lstat()
+                                    except FileNotFoundError:
+                                        pass
+                                    except OSError:
+                                        continue
+                                    else:
+                                        continue  # Keep the retry/cleanup record while staged files remain.
+                                db.execute('DELETE FROM jobs WHERE id=?', (expired['id'],))
                     self.store.execute('DELETE FROM sessions WHERE expires < ?', (time.time(),))
                 from app.downloads.options import schedule_allows
                 while schedule_allows(settings) and len(self.active) < settings['concurrency'] and not self.stopping:
@@ -79,7 +91,7 @@ class Queue:
                     # main additionally prevents separate application schedulers.
                     with self.store.db() as db:
                         db.execute('BEGIN IMMEDIATE')
-                        row = db.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY seq LIMIT 1").fetchone()
+                        row = db.execute("SELECT * FROM jobs WHERE status='queued' AND cleanup_pending=0 ORDER BY seq LIMIT 1").fetchone()
                         if not row:
                             break
                         row = dict(row)
