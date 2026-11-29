@@ -126,3 +126,7 @@ Use the tag icon on an active download card to amend or clear the tag, or change
 Failed downloads using In Progress storage offer **Finish with available files** (folder with arrow icon). This publishes completed files and records the album as **Partially complete**, without retrying the failed media. Partial files remain in In Progress. A normal **Retry** still attempts to retrieve the missing files instead.
 
 Job cards distinguish **previously downloaded** (archive hits or existing files) from deliberately **skipped** items. Jobs finished with missing files display **Partially complete**.
+
+### Protected download links
+
+Use the **key** button beside the URL field to enter an optional gallery or file password before Pluck. The field is masked and cleared after the job is accepted. Queued or failed jobs have a key button to set, replace or remove their saved password; retry a failed job after saving. Cancel a running job before replacing its password. This works where the website's download engine supports link passwords, including Filester files and folders. It does not unlock encrypted ZIP/RAR archives.

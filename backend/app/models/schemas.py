@@ -1,7 +1,7 @@
 import re
 import json
 from typing import Literal
-from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator, computed_field
+from pydantic import SecretStr, BaseModel, Field, ConfigDict, field_validator, model_validator, computed_field
 from app.core.security import safe_template
 
 class Strict(BaseModel):
@@ -12,6 +12,16 @@ class Login(Strict):
     password: str = Field(min_length=1, max_length=256)
 class PasswordChange(Credentials):
     current_password: str = Field(max_length=256)
+class DownloadPasswordPatch(Strict):
+    password: SecretStr | None = Field(min_length=1, max_length=256)
+
+    @field_validator('password')
+    @classmethod
+    def safe_password(cls, value):
+        if value is not None and any(c in value.get_secret_value() for c in ('\x00','\r','\n')):
+            raise ValueError('Download passwords cannot contain NUL or line breaks')
+        return value
+
 class DownloadCreate(Strict):
     url: str = Field(min_length=8, max_length=8192)
     destination_id: str | None = Field(default=None, min_length=1, max_length=128)
@@ -19,6 +29,12 @@ class DownloadCreate(Strict):
 
     custom_fields: dict[str, str] = Field(default_factory=dict, max_length=10)
     filename_position: Literal['start','end'] = 'start'
+    password: SecretStr | None = Field(default=None, min_length=1, max_length=256)
+
+    @field_validator('password')
+    @classmethod
+    def password_valid(cls, value):
+        return DownloadPasswordPatch.safe_password(value)
 
     @field_validator('custom_fields')
     @classmethod
@@ -194,7 +210,16 @@ class JobView(BaseModel):
     attempts: int
     custom_fields: dict[str,str] = Field(default_factory=dict)
     filename_position: Literal['start','end'] = 'start'
-    phase: Literal['downloading','processing','publishing','incomplete'] = 'downloading'
+    phase: Literal['downloading','counting','processing','publishing','incomplete'] = 'downloading'
+    has_password: bool = False
+
+    @model_validator(mode='before')
+    @classmethod
+    def password_configured(cls, value):
+        if isinstance(value, dict) and 'download_password' in value:
+            value = {**value, 'has_password': bool(value['download_password'])}
+        return value
+
     finish_available: bool = False
     staging_path: str | None = None
     engine: Literal['gallery-dl','yt-dlp'] | None = None

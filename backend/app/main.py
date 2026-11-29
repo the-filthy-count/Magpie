@@ -31,7 +31,7 @@ from app.database.store import Store
 from app.downloads.queue import Queue, now
 from app.models.schemas import (Credentials, Login, PasswordChange, DownloadCreate,
                                DestinationCreate, DestinationPatch, Settings, JobView, DestinationView,
-                               ApiTokenCreate, ApiTokenView, ApiTokenIssued, NetworkView, DownloadNamingPatch)
+                               ApiTokenCreate, ApiTokenView, ApiTokenIssued, NetworkView, DownloadNamingPatch, DownloadPasswordPatch)
 
 VERSION = '1.0.0'
 TERMINAL = ('partially_complete', 'completed', 'failed', 'cancelled', 'interrupted')
@@ -121,7 +121,7 @@ def create_app(config_dir=None, roots=None, start_queue=True):
             if not token_row:
                 raise HTTPException(401, 'API token is invalid, expired or revoked')
             path, method = request.url.path, request.method
-            allowed = (method == 'GET' and (path in ('/api/destinations', '/api/downloads', '/api/events', '/api/version', '/api/openapi.json') or re.fullmatch(r'/api/downloads/[a-f0-9]{32}', path))) or (method == 'POST' and (path == '/api/downloads' or re.fullmatch(r'/api/downloads/[a-f0-9]{32}/(cancel|retry|finish-available)', path))) or (method == 'PATCH' and re.fullmatch(r'/api/downloads/[a-f0-9]{32}', path)) or (method == 'DELETE' and (path == '/api/downloads' or re.fullmatch(r'/api/downloads/[a-f0-9]{32}', path)))
+            allowed = (method == 'GET' and (path in ('/api/destinations', '/api/downloads', '/api/events', '/api/version', '/api/openapi.json') or re.fullmatch(r'/api/downloads/[a-f0-9]{32}', path))) or (method == 'POST' and (path == '/api/downloads' or re.fullmatch(r'/api/downloads/[a-f0-9]{32}/(cancel|retry|finish-available)', path))) or (method == 'PATCH' and re.fullmatch(r'/api/downloads/[a-f0-9]{32}(?:/password)?', path)) or (method == 'DELETE' and (path == '/api/downloads' or re.fullmatch(r'/api/downloads/[a-f0-9]{32}', path)))
             if not allowed:
                 raise HTTPException(403, 'API tokens can submit, monitor, cancel, retry or finish downloads with available files, delete finished history and read destinations')
             return {'api_token': token_row['id'], 'token': digest}
@@ -358,8 +358,8 @@ def create_app(config_dir=None, roots=None, start_queue=True):
             from app.downloads.staging import staging_location
             prefs = store.get('settings')
             staging = staging_location(dest['path'], ident, prefs, config['roots']) if prefs['publish_when_complete'] else ''
-            db.execute('INSERT INTO jobs (id,url,website,destination_id,destination_name,destination_path,created_at,organisation_override,archive_id,custom_fields,filename_position,staging_path,engine,engine_extractor,total_files) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                       (ident, body.url, urlsplit(body.url).hostname.lower(), dest['id'], dest['name'], dest['path'], now(), dest['organisation'], dict(row).get('archive_id') or dest['id'], json.dumps(body.custom_fields), body.filename_position, staging, routing['engine'], routing['engine_extractor'], routing.get('total_files')))
+            db.execute('INSERT INTO jobs (id,url,website,destination_id,destination_name,destination_path,created_at,organisation_override,archive_id,custom_fields,filename_position,staging_path,engine,engine_extractor,total_files,download_password) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                       (ident, body.url, urlsplit(body.url).hostname.lower(), dest['id'], dest['name'], dest['path'], now(), dest['organisation'], dict(row).get('archive_id') or dest['id'], json.dumps(body.custom_fields), body.filename_position, staging, routing['engine'], routing['engine_extractor'], routing.get('total_files'), body.password.get_secret_value() if body.password is not None else None))
         return get_job(ident)
     @app.get('/api/downloads', response_model=list[JobView], dependencies=[Depends(auth)])
     def downloads(status: str = '', website: str = '', destination_id: str = '', q: str = '', since: str = '', until: str = '', limit: int = 200, offset: int = 0):
@@ -401,6 +401,15 @@ def create_app(config_dir=None, roots=None, start_queue=True):
             # handshake so accepted edits cannot miss final publication.
             write_control(config['dir'], row)
             db.execute('UPDATE jobs SET custom_fields=?,filename_position=?,filename_baseline=? WHERE id=?', (row['custom_fields'], row['filename_position'], baseline, ident))
+        return get_job(ident)
+
+    @app.patch('/api/downloads/{ident}/password', response_model=JobView, dependencies=[Depends(auth)])
+    def download_password(ident: str, body: DownloadPasswordPatch):
+        get_job(ident)
+        changed = store.execute("UPDATE jobs SET download_password=? WHERE id=? AND status IN ('queued','failed','cancelled','interrupted')",
+                                (body.password.get_secret_value() if body.password is not None else None, ident))
+        if not changed:
+            raise HTTPException(409, 'Cancel the active download before changing its password; completed jobs cannot be changed')
         return get_job(ident)
 
     @app.post('/api/downloads/{ident}/cancel', dependencies=[Depends(auth)])
@@ -541,9 +550,9 @@ def create_app(config_dir=None, roots=None, start_queue=True):
                 if not valid:
                     yield 'event: expired\ndata: {}\n\n'
                     break
-                current = {'downloads': store.all('SELECT id,status,phase,engine,engine_extractor,files,skipped,previously_downloaded,finish_available,total_files,bytes,speed,current_filename,file_bytes,file_total,error,custom_fields,filename_position FROM jobs ORDER BY seq DESC LIMIT 200')}
+                current = {'downloads': store.all('SELECT id,status,phase,engine,engine_extractor,files,skipped,previously_downloaded,finish_available,(download_password IS NOT NULL) AS has_password,total_files,bytes,speed,current_filename,file_bytes,file_total,error,custom_fields,filename_position FROM jobs ORDER BY seq DESC LIMIT 200')}
                 from app.core.progress import progress_fields
-                current['downloads'] = [{**row, 'custom_fields': json.loads(row['custom_fields']), **progress_fields(row)} for row in current['downloads']]
+                current['downloads'] = [{**row, 'has_password': bool(row['has_password']), 'custom_fields': json.loads(row['custom_fields']), **progress_fields(row)} for row in current['downloads']]
                 encoded = json.dumps(current)
                 if encoded != previous:
                     yield 'event: update\ndata: ' + encoded + '\n\n'
@@ -565,7 +574,7 @@ def create_app(config_dir=None, roots=None, start_queue=True):
                     continue
                 if path in ('/api/health', '/api/auth/setup', '/api/auth/login', '/api/auth/status'):
                     continue
-                allowed = app_access and (method == 'get' or (method == 'post' and (path == '/api/downloads' or path.endswith(('/cancel', '/retry', '/finish-available')))) or (method == 'patch' and path == '/api/downloads/{ident}') or (method == 'delete' and (path == '/api/downloads' or path == '/api/downloads/{ident}')))
+                allowed = app_access and (method == 'get' or (method == 'post' and (path == '/api/downloads' or path.endswith(('/cancel', '/retry', '/finish-available')))) or (method == 'patch' and path in ('/api/downloads/{ident}', '/api/downloads/{ident}/password')) or (method == 'delete' and (path == '/api/downloads' or path == '/api/downloads/{ident}')))
                 operation['security'] = [{'AdminSession': []}] + ([{'AppToken': []}] if allowed else [])
         return schema
     # SPA fallback must not hide unknown API endpoints.

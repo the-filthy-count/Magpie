@@ -1,6 +1,7 @@
+import JobPasswordEditor from "./JobPasswordEditor";
 import JobTagEditor from "./JobTagEditor";
 import { useState } from "react";
-import { ArrowDownToLine, Check, ChevronRight, Clock3, Folder, LoaderCircle, RefreshCw, Trash2, X, Link2, Tags, FolderOutput } from "lucide-react";
+import { ArrowDownToLine, Check, ChevronRight, Clock3, Folder, LoaderCircle, RefreshCw, Trash2, X, Link2, Tags, FolderOutput, KeyRound } from "lucide-react";
 import { bytes, date, Job, Destination } from "../services/api";
 const active = (j: Job) => ["queued", "downloading"].includes(j.status);
 export default function JobCard({
@@ -14,6 +15,7 @@ export default function JobCard({
 }) {
   const [details, setDetails] = useState(false);
   const [editingTag, setEditingTag] = useState(false);
+  const [editingPassword, setEditingPassword] = useState(false);
   const previous = j.previously_downloaded ?? 0;
   const handled = j.files + j.skipped + previous;
   const measuredFile = j.file_total && j.file_bytes != null
@@ -43,7 +45,7 @@ export default function JobCard({
             {j.status === "downloading" && (
               <LoaderCircle className="spin" size={11} />
             )}{" "}
-            {j.status === 'partially_complete' || (j.status === 'completed' && j.finish_available) ? 'Partially complete' : j.status === 'downloading' && j.phase === 'processing' ? 'Processing' : j.status === 'downloading' && j.phase === 'publishing' ? 'Publishing' : j.status.charAt(0).toUpperCase() + j.status.slice(1)}
+            {j.status === 'partially_complete' || (j.status === 'completed' && j.finish_available) ? 'Partially complete' : j.status === 'downloading' && j.phase === 'counting' ? 'Counting files' : j.status === 'downloading' && j.phase === 'processing' ? 'Processing' : j.status === 'downloading' && j.phase === 'publishing' ? 'Publishing' : j.status.charAt(0).toUpperCase() + j.status.slice(1)}
           </span>
         </div>
         <div className="job-url" title={j.url}>
@@ -70,6 +72,7 @@ export default function JobCard({
 
       </div>
       <div className="job-actions">
+        {["queued","failed","cancelled","interrupted"].includes(j.status) && <button type="button" className="icon-button" title={j.has_password ? "Replace download password" : "Set download password"} aria-label="Set download password" onClick={()=>setEditingPassword(true)}><KeyRound size={16}/></button>}
         {j.status === 'failed' && j.staging_path && <button className="icon-button" title="Finish with available files" aria-label="Finish with available files" onClick={()=>action('/downloads/'+j.id+'/finish-available')}><FolderOutput size={17}/></button>}
         {active(j) && <button type="button" className="icon-button" title={j.phase==='publishing' ? 'Tags are locked while publishing' : 'Edit filename tag'} aria-label="Edit filename tag" disabled={j.phase==='publishing'} onClick={()=>setEditingTag(true)}><Tags size={16}/></button>}
         {active(j) ? (
@@ -126,7 +129,7 @@ export default function JobCard({
               )}
             </div>
             <small className="current-file">
-              {j.current_filename || "Finding media…"}
+              {j.current_filename || (j.phase === "counting" ? "Counting album files…" : "Finding media…")}
               {pct !== null && <span>Current file · {pct.toFixed(0)}%</span>}
             </small>
             <div className={"progress album-progress " + (albumPct === null ? "indeterminate" : "")}>
@@ -148,6 +151,7 @@ export default function JobCard({
             <dd>{j.destination_path}</dd>
             {j.staging_path && <><dt>In Progress</dt><dd>{j.staging_path}</dd></>}
             {Object.keys(j.custom_fields||{}).length>0 && <><dt>Filename fields</dt><dd>{Object.values(j.custom_fields||{}).join(' · ')} · {j.filename_position==='end'?'suffix':'prefix'}</dd></>}
+            <dt>Download password</dt><dd>{j.has_password ? "Configured" : "Not configured"}</dd>
             <dt>Queued</dt>
             <dd>{date(j.created_at)}</dd>
             <dt>Started</dt>
@@ -160,6 +164,7 @@ export default function JobCard({
           {j.error && <p className="form-error">{j.error}</p>}
         </div>
       )}
+      {editingPassword && <JobPasswordEditor job={j} onClose={()=>setEditingPassword(false)} onSaved={()=>{void onUpdated?.();}}/>}
       {editingTag && <JobTagEditor job={j} onClose={()=>setEditingTag(false)} onSaved={()=>{void onUpdated?.();}}/>}
     </article>
   );

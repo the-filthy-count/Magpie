@@ -33,3 +33,15 @@ it('retains the tag and position if queue submission fails',async()=>{
  expect(screen.getByLabelText(/Tag \(optional\)/)).toHaveValue('Keep me');
  expect(screen.getByLabelText('Position')).toHaveValue('end');
 });
+it('submits a masked link password and clears it after acceptance',async()=>{
+ vi.mocked(api).mockResolvedValue({});const created=form();
+ fireEvent.click(screen.getByRole('button',{name:'Download password'}));
+ const input=screen.getByLabelText('Download password (optional)');
+ expect(input).toHaveAttribute('type','password');
+ fireEvent.change(input,{target:{value:'  secret  '}});
+ fireEvent.click(screen.getByRole('button',{name:'Pluck'}));
+ await waitFor(()=>expect(created).toHaveBeenCalledOnce());
+ expect(api).toHaveBeenCalledWith('/downloads','POST',{url:'https://example.com/gallery',destination_id:'pictures',password:'  secret  '});
+ fireEvent.click(screen.getByRole('button',{name:'Download password'}));
+ expect(screen.getByLabelText('Download password (optional)')).toHaveValue('');
+});

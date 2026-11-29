@@ -2225,3 +2225,8 @@ img.avatar { display:block; object-fit:cover; border:0; background:transparent; 
   .topbar .topbar-tagline { margin-left:10px; margin-right:12px; }
   .page-content.downloads-page { padding-top:20px; }
 }
+
+.download-password-field { display:flex; align-items:center; gap:12px; margin-top:14px; }
+.download-password-field label { font-size:12px; white-space:nowrap; }
+.download-password-field input { flex:1; min-width:0; max-width:420px; }
+@media(max-width:600px) { .download-password-field { flex-wrap:wrap; } .download-password-field label { flex-basis:100%; } }

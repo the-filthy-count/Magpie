@@ -128,6 +128,7 @@ class Queue:
             from app.downloads.options import effective_settings
             settings = effective_settings(settings, row['website'], row.get('organisation_override'))
             spec = dict(url=row['url'], destination_path=path, archive=str(archive), cookie=cookie, settings=settings, custom_fields=json.loads(row.get('custom_fields') or '{}'), filename_position=row.get('filename_position') or 'start')
+            spec['password'] = row.get('download_password')
             spec['finish_available'] = bool(row.get('finish_available'))
             spec['previously_skipped'] = row.get('previously_downloaded', 0)
             spec.update(naming_control=control, filename_baseline=json.loads(baseline), job_id=row['id'])
@@ -161,7 +162,7 @@ class Queue:
                                 last_progress = clock
                                 if key in ('bytes','file_bytes'):
                                     last_bytes = clock
-                        if event.get('phase') in ('downloading','processing','publishing'):
+                        if event.get('phase') in ('downloading','counting','processing','publishing'):
                             if event['phase'] != phase:
                                 last_progress = clock
                             phase = event['phase']
@@ -240,5 +241,5 @@ class Queue:
             status = 'partially_complete'
             error = 'Partially complete; available files were published. Failed files were not downloaded. Partial files remain in In Progress.'
         logging.getLogger('magpie.queue').info('download_finished id=%s status=%s', row['id'], status)
-        self.store.execute("UPDATE jobs SET status=?,completed_at=?,error=?,speed=NULL,phase=CASE WHEN finish_available=1 AND ?='partially_complete' THEN 'incomplete' ELSE phase END WHERE id=?",
-                           (status, now(), error, status, row['id']))
+        self.store.execute("UPDATE jobs SET status=?,completed_at=?,error=?,speed=NULL,phase=CASE WHEN finish_available=1 AND ?='partially_complete' THEN 'incomplete' ELSE phase END,download_password=CASE WHEN ? IN ('completed','partially_complete') THEN NULL ELSE download_password END WHERE id=?",
+                           (status, now(), error, status, status, row['id']))

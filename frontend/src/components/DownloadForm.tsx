@@ -1,7 +1,7 @@
 import HelpTooltip from "./HelpTooltip";
 import DestinationPicker from "./DestinationPicker";
 import { useState, useEffect } from "react";
-import { ArrowDownToLine, ArrowUpRight, Folder, LoaderCircle, ShieldCheck, Link2, Clipboard, Info } from "lucide-react";
+import { ArrowDownToLine, ArrowUpRight, Folder, LoaderCircle, ShieldCheck, Link2, Clipboard, Info, KeyRound } from "lucide-react";
 import { api, Destination } from "../services/api";
 export default function DownloadForm({
   destinations,
@@ -15,6 +15,8 @@ export default function DownloadForm({
   const [url, setUrl] = useState(""),
     [destination, setDestination] = useState(""),
     [tag, setTag] = useState(""),
+    [password, setPassword] = useState(""),
+    [showPassword, setShowPassword] = useState(false),
     [position, setPosition] = useState<"start" | "end">("start"),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -45,10 +47,13 @@ export default function DownloadForm({
             await api("/downloads", "POST", {
               url,
               destination_id: destination,
+              ...(password ? { password } : {}),
               ...(tag.trim() ? { custom_fields: { tag: tag.trim() }, filename_position: position } : {}),
             });
             setUrl("");
             setTag("");
+            setPassword("");
+            setShowPassword(false);
             onCreated();
           } catch (e) {
             setError((e as Error).message);
@@ -71,6 +76,7 @@ export default function DownloadForm({
             required
             autoComplete="off"
           />
+          <button type="button" className="icon-button" title="Download password" aria-label="Download password" aria-expanded={showPassword} aria-controls="download-password-field" onClick={()=>setShowPassword(!showPassword)} disabled={busy}><KeyRound size={18}/></button>
           <button
             className="paste-button icon-button" title="Paste URL" aria-label="Paste URL"
             type="button"
@@ -87,6 +93,11 @@ export default function DownloadForm({
             <Clipboard size={18} />
           </button>
         </div>
+        {showPassword && <div className="download-password-field" id="download-password-field">
+          <label htmlFor="download-password">Download password (optional)</label>
+          <input id="download-password" type="password" value={password} onChange={e=>setPassword(e.target.value)} maxLength={256} autoComplete="off" disabled={busy} placeholder="Password for this gallery or download link"/>
+          <HelpTooltip label="About download passwords" icon={<Info size={16}/>}>For password-protected links supported by the download engine. This is separate from your Magpie sign-in password. Saved privately for retries; never returned by the API.</HelpTooltip>
+        </div>}
         <div className="download-controls">
           <DestinationPicker destinations={destinations} value={destination} onChange={setDestination} />
           <span className="selected-path">

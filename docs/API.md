@@ -222,8 +222,26 @@ Album processing progress is `(files + previously_downloaded + skipped) / total_
 
 ### Queue recovery and Filester progress
 
-Filester folder totals now use the installed extractor's native folder count, including archived files. `total_files` and `album_progress_percent` are supplied through both REST and SSE once the folder is extracted. They remain unknown if no valid count is available.
+Filester folder totals use the installed extractor's native folder count, including archived files. If that count is absent or zero, Magpie counts media entries across its native pagination first, without requesting expiring download tokens. During that inventory, status stays `downloading` with `phase: "counting"`. Download tokens are resolved only during the actual transfer, and native filenames are preserved so partial files can resume. `total_files` and `album_progress_percent` are supplied through both REST and SSE once the folder is extracted. They remain unknown if no valid count is available.
 
 A transfer that makes no progress for `MAGPIE_STALL_TIMEOUT` seconds (default 900; 0 disables) becomes `failed` with a stall error, retaining its partial files, completed files and archives for retry. Its slot becomes available to the next queued job. Speeds are cleared after 30 seconds without byte progress. During local video processing, status stays `downloading` with `phase: "processing"`; this and `publishing` are governed by the total job timeout rather than the transfer stall timer.
 
 `GET /api/system` (administrator session only) includes `concurrency`, `active_workers`, `queue_running`, `schedule_paused`, `scheduler_error` and `scheduler_recoveries` (automatic retry attempts). Scheduler errors are retried; diagnostic messages expose only the exception type, never its potentially sensitive payload.
+
+### Password-protected galleries and download links
+
+Supply an optional `password` in the request body when submitting a protected link:
+
+```json
+{
+  "url": "https://filester.me/f/FOLDER",
+  "category": "Pictures",
+  "password": "your-link-password"
+}
+```
+
+`PATCH /api/downloads/{id}/password` sets or replaces a queued, failed, cancelled or interrupted job's password. Send `{"password": null}` to remove it. Administrator sessions require CSRF protection; download API tokens can use this endpoint. A running job returns `409`: cancel it, set its password, then retry. A completed or partially complete job cannot be changed.
+
+The password is an exact string of 1–256 characters; leading/trailing spaces are preserved. NUL and line breaks are rejected. This is a gallery/file access password, separate from the Magpie administrator password or website account login. Filester files and folders are verified with the bundled gallery-dl extractor. Other gallery-dl extractors use their native password support; yt-dlp receives a video password where supported by the site. Unsupported password flows still fail normally.
+
+REST and SSE expose only `has_password: true/false`. Password values are never returned or included in command-line arguments, environment variables, or application logs. Pending/failed job passwords are kept in the private `/config` SQLite database for retries and restarts, and cleared on successful or partial completion. Removing a job or clearing its history removes the saved password from its record. Passwords are not encrypted at rest; the database has `0600` permissions and `/config` is private.

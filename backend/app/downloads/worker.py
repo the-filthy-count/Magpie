@@ -52,6 +52,8 @@ def run(spec):
         'path-restrict': 'auto', 'path-remove': '\u0000',
         'cookies-update': False, **settings['advanced'],
     }
+    if spec.get('password') is not None:
+        extractor['password'] = spec['password']
     if settings['filename']:
         extractor['filename'] = safe_template(settings['filename'])
     if settings['organisation'] in ('flat','flat_gallery'):
@@ -122,7 +124,7 @@ def run(spec):
             emit(previously_downloaded=previously_downloaded)
     events = Events()
     from app.downloads.video import install_video_support
-    install_video_support(root, settings, events)
+    install_video_support(root, settings, events, spec.get('password'))
     config.set(('extractor', 'ytdl'), 'module', 'yt_dlp')
     output.select = lambda: events
     class SanitizedLog(logging.Handler):
@@ -137,6 +139,7 @@ def run(spec):
     landlock([root, archive] + ([publish_destination, Path(spec['published_archive'])] if publish_destination else []))
     validate_url(spec['url'])
     videos_seen = 0
+    filester_count = None
     class AlbumDownloadJob(job.DownloadJob):
         def handle_url(self, url, metadata):
             nonlocal videos_seen, skipped
@@ -159,7 +162,7 @@ def run(spec):
                 # The pinned extractor stores folder metadata in kwdict and
                 # emits an empty Directory payload, rather than count in metadata.
                 count = self.extractor.kwdict.get('count')
-                if type(count) is int and count > 0:
+                if type(count) is int and count > 0 and filester_count is None:
                     emit(total_files=count)
             if self.extractor.category == 'pixeldrain':
                 if self.extractor.subcategory == 'album':
@@ -195,6 +198,17 @@ def run(spec):
     emit(engine=engine, engine_extractor=getattr(task.extractor, 'ytdl_ie_key', None) if engine == 'yt-dlp' else task.extractor.category)
     if routing.get('total_files') == 1:
         emit(total_files=1)
+    if engine == 'gallery-dl' and task.extractor.category == 'filester' and task.extractor.subcategory == 'folder':
+        from app.downloads.inventory import filester_total
+        emit(phase='counting', speed=None)
+        try:
+            total = filester_count = filester_total(task.extractor)
+        except Exception:
+            total = None
+            emit(message='Album total could not be determined; continuing without an estimate')
+        if total:
+            emit(total_files=total)
+        emit(phase='downloading', speed=None)
     task.run()
     if task.status:
         if unavailable:
@@ -206,9 +220,9 @@ def run(spec):
             message += 'Retry after the site restriction clears; archived completed files will be skipped.'
             emit(error=message)
         elif engine == 'yt-dlp':
-            emit(error='yt-dlp could not download media from this URL. The page may be unsupported or require cookies; check site availability and authentication.')
+            emit(error='yt-dlp could not download media from this URL. The page may be unsupported or require a link password or cookies; check site availability and authentication.')
         else:
-            emit(error=f'gallery-dl exited with status {task.status}. Check site support, cookies, rate limits and destination permissions.')
+            emit(error=f'gallery-dl exited with status {task.status}. Check site support, link passwords, cookies, rate limits and destination permissions.')
     if not task.status and live_naming and not publish_destination:
         live_naming.finish_pending()
         if live_naming.last_source:

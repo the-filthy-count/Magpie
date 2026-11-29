@@ -46,6 +46,9 @@ class Store:
             for name in ('engine', 'engine_extractor'):
                 if name not in columns:
                     db.execute(f'ALTER TABLE jobs ADD COLUMN {name} TEXT')
+            Path(self.path).chmod(0o600)
+            if 'download_password' not in columns:
+                db.execute('ALTER TABLE jobs ADD COLUMN download_password TEXT')
             if 'previously_downloaded' not in columns:
                 db.execute('ALTER TABLE jobs ADD COLUMN previously_downloaded INTEGER NOT NULL DEFAULT 0')
                 db.execute('UPDATE jobs SET previously_downloaded=skipped,skipped=0')

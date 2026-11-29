@@ -7,7 +7,7 @@ def media_tool_directory():
     return Path(os.environ.get('MAGPIE_FFMPEG_DIR', '/usr/local/libexec/magpie')).resolve()
 
 
-def install_video_support(root, settings, events):
+def install_video_support(root, settings, events, download_password=None):
     import yt_dlp
     from gallery_dl.downloader.ytdl import YoutubeDLDownloader
     original = yt_dlp.YoutubeDL
@@ -45,6 +45,8 @@ def install_video_support(root, settings, events):
                 'postprocessor_hooks': [lambda info: getattr(events, 'phase', lambda _: None)(
                     'downloading' if info.get('status') == 'finished' else 'processing')],
             })
+            if download_password is not None:
+                params['videopassword'] = download_password
             super().__init__(params, *args, **kwargs)
 
         def prepare_filename(self, *args, **kwargs):
