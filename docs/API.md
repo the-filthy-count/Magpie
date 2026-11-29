@@ -218,3 +218,12 @@ The job uses the normal concurrency limit. On success, `status` is `partially_co
 - `skipped`: deliberately excluded files (for example, media filters), including remaining known files omitted by **Finish with available files**. When the total is unknown, Magpie does not invent a count for missing files.
 
 Album processing progress is `(files + previously_downloaded + skipped) / total_files`. Both REST and SSE include these counters. Existing history is migrated so its old archive/existing-file skip counts appear under `previously_downloaded`.
+
+
+### Queue recovery and Filester progress
+
+Filester folder totals now use the installed extractor's native folder count, including archived files. `total_files` and `album_progress_percent` are supplied through both REST and SSE once the folder is extracted. They remain unknown if no valid count is available.
+
+A transfer that makes no progress for `MAGPIE_STALL_TIMEOUT` seconds (default 900; 0 disables) becomes `failed` with a stall error, retaining its partial files, completed files and archives for retry. Its slot becomes available to the next queued job. Speeds are cleared after 30 seconds without byte progress. During local video processing, status stays `downloading` with `phase: "processing"`; this and `publishing` are governed by the total job timeout rather than the transfer stall timer.
+
+`GET /api/system` (administrator session only) includes `concurrency`, `active_workers`, `queue_running`, `schedule_paused`, `scheduler_error` and `scheduler_recoveries` (automatic retry attempts). Scheduler errors are retried; diagnostic messages expose only the exception type, never its potentially sensitive payload.

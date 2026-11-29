@@ -14,16 +14,24 @@ def now():
 
 
 async def terminate(process):
-    if process.returncode is not None:
-        return
+    # The parent may already have exited while a helper still holds its pipes.
+    # Always clean the whole group, including helpers that ignore SIGTERM.
     try:
-        os.killpg(process.pid, signal.SIGTERM)
-        await asyncio.wait_for(process.wait(), 5)
-    except asyncio.TimeoutError:
-        os.killpg(process.pid, signal.SIGKILL)
-        await process.wait()
-    except ProcessLookupError:
-        await process.wait()
+        if process.returncode is None:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                await asyncio.wait_for(process.wait(), 5)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    await process.wait()
 
 
 class Queue:
@@ -33,6 +41,8 @@ class Queue:
         self.stopping = False
         self.task = None
         self.last_cleanup = 0
+        self.scheduler_error = None
+        self.scheduler_recoveries = 0
     async def start(self):
         self.store.execute("UPDATE jobs SET status='interrupted', completed_at=?, error='Application restarted during download', speed=NULL WHERE status='downloading'", (now(),))
         if self.store.get('settings').get('resume_interrupted'):
@@ -43,30 +53,49 @@ class Queue:
         if self.task:
             await self.task
         await asyncio.gather(*list(self.active.values()), return_exceptions=True)
+        self.active.clear()
     async def schedule(self):
+        last_warning = float('-inf')
         while not self.stopping:
-            settings = self.store.get('settings')
-            if time.monotonic() - self.last_cleanup > 3600:
-                self.last_cleanup = time.monotonic()
-                if settings['retention_days']:
-                    cutoff = (datetime.now(timezone.utc) - timedelta(days=settings['retention_days'])).isoformat()
-                    self.store.execute("DELETE FROM jobs WHERE status NOT IN ('queued','downloading') AND completed_at < ?", (cutoff,))
-                self.store.execute('DELETE FROM sessions WHERE expires < ?', (time.time(),))
-            from app.downloads.options import schedule_allows
-            while schedule_allows(settings) and len(self.active) < settings['concurrency'] and not self.stopping:
-                # Atomic status transition protects claims. A process-wide lock in
-                # main additionally prevents separate application schedulers.
-                with self.store.db() as db:
-                    db.execute('BEGIN IMMEDIATE')
-                    row = db.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY seq LIMIT 1").fetchone()
-                    if not row:
-                        break
-                    row = dict(row)
-                    db.execute("UPDATE jobs SET status='downloading',phase='downloading',started_at=?,attempts=attempts+1,cancel_requested=0 WHERE id=?", (now(), row['id']))
-                task = asyncio.create_task(self.execute(row, settings.copy()))
-                self.active[row['id']] = task
-                task.add_done_callback(lambda _, key=row['id']: self.active.pop(key, None))
-            await asyncio.sleep(.2)
+            try:
+                for ident, task in tuple(self.active.items()):
+                    if task.done():
+                        failure = task.cancelled() or task.exception()
+                        if failure:
+                            self.store.execute("UPDATE jobs SET status='interrupted',completed_at=?,speed=NULL,error=? WHERE id=? AND status='downloading'",
+                                               (now(), 'Worker stopped unexpectedly; retry to resume from retained files and archives', ident))
+                            logging.getLogger('magpie.queue').warning('worker_recovered id=%s', ident)
+                        self.active.pop(ident, None)
+                settings = self.store.get('settings')
+                if time.monotonic() - self.last_cleanup > 3600:
+                    self.last_cleanup = time.monotonic()
+                    if settings['retention_days']:
+                        cutoff = (datetime.now(timezone.utc) - timedelta(days=settings['retention_days'])).isoformat()
+                        self.store.execute("DELETE FROM jobs WHERE status NOT IN ('queued','downloading') AND completed_at < ?", (cutoff,))
+                    self.store.execute('DELETE FROM sessions WHERE expires < ?', (time.time(),))
+                from app.downloads.options import schedule_allows
+                while schedule_allows(settings) and len(self.active) < settings['concurrency'] and not self.stopping:
+                    # Atomic status transition protects claims. A process-wide lock in
+                    # main additionally prevents separate application schedulers.
+                    with self.store.db() as db:
+                        db.execute('BEGIN IMMEDIATE')
+                        row = db.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY seq LIMIT 1").fetchone()
+                        if not row:
+                            break
+                        row = dict(row)
+                        db.execute("UPDATE jobs SET status='downloading',phase='downloading',started_at=?,attempts=attempts+1,cancel_requested=0 WHERE id=?", (now(), row['id']))
+                    task = asyncio.create_task(self.execute(row, settings.copy()))
+                    self.active[row['id']] = task
+                await asyncio.sleep(.2)
+            except Exception as exc:
+                # A transient DB/filesystem error must not permanently stop FIFO
+                # scheduling while existing worker processes keep downloading.
+                self.scheduler_error = f'{type(exc).__name__}; automatic scheduler retry enabled'
+                self.scheduler_recoveries += 1
+                if time.monotonic() - last_warning >= 30:
+                    logging.getLogger('magpie.queue').warning('scheduler_retry reason=%s', type(exc).__name__)
+                    last_warning = time.monotonic()
+                await asyncio.sleep(self.config.get('scheduler_retry_delay', 1))
     async def execute(self, row, settings):
         process = None
         error = None
@@ -115,11 +144,30 @@ class Queue:
             process.stdin.write((json.dumps(spec) + '\n').encode())
             await process.stdin.drain()
             process.stdin.close()
+            last_progress = last_bytes = time.monotonic()
+            phase = 'downloading'
+            observed = {}
+            stale_after = self.config.get('speed_stale_after', 30)
+            stall_timeout = self.config.get('stall_timeout', 900)
             async def events():
-                nonlocal error
+                nonlocal error, last_progress, last_bytes, phase
                 async for line in process.stdout:
                     try:
                         event = json.loads(line)
+                        clock = time.monotonic()
+                        for key in ('bytes','file_bytes','files','skipped','previously_downloaded','current_filename'):
+                            if key in event and event[key] is not None and event[key] != observed.get(key):
+                                observed[key] = event[key]
+                                last_progress = clock
+                                if key in ('bytes','file_bytes'):
+                                    last_bytes = clock
+                        if event.get('phase') in ('downloading','processing','publishing'):
+                            if event['phase'] != phase:
+                                last_progress = clock
+                            phase = event['phase']
+                        if phase != 'downloading' or clock - last_bytes >= stale_after:
+                            if 'speed' in event:
+                                event['speed'] = None
                         if event.get('phase') == 'publishing':
                             with self.store.db() as db:
                                 db.execute('BEGIN IMMEDIATE')
@@ -141,7 +189,19 @@ class Queue:
             try:
                 while process.returncode is None:
                     state = self.store.one('SELECT cancel_requested FROM jobs WHERE id=?', (row['id'],))
+                    if reader.done() and not reader.cancelled() and reader.exception():
+                        error = 'Progress reporting stopped unexpectedly; retry to resume from retained files and archives'
+                        await terminate(process)
+                        break
                     if self.stopping or state['cancel_requested']:
+                        await terminate(process)
+                        break
+                    idle = time.monotonic() - last_progress
+                    if time.monotonic() - last_bytes >= stale_after and observed.get('_speed_cleared') != last_bytes:
+                        observed['_speed_cleared'] = last_bytes
+                        self.store.execute('UPDATE jobs SET speed=NULL WHERE id=? AND speed IS NOT NULL', (row['id'],))
+                    if stall_timeout > 0 and phase == 'downloading' and idle >= stall_timeout:
+                        error = 'Download stalled without progress; completed files and partial transfers are retained. Retry to resume.'
                         await terminate(process)
                         break
                     if time.monotonic() - started > self.config['job_timeout']:
@@ -150,7 +210,13 @@ class Queue:
                         break
                     await asyncio.sleep(.2)
                 await process.wait()
-                await reader
+                if reader.done() and not reader.cancelled() and reader.exception():
+                    error = 'Progress reporting stopped unexpectedly; retry to resume from retained files and archives'
+                else:
+                    try:
+                        await asyncio.wait_for(reader, self.config.get('reader_exit_timeout', 5))
+                    except asyncio.TimeoutError:
+                        error = 'Worker output stayed open after exit; helper processes were terminated. Retry to resume.'
             finally:
                 if not reader.done():
                     reader.cancel()
@@ -166,7 +232,7 @@ class Queue:
             status = 'interrupted' if self.stopping else 'failed'
             error = f'Worker could not finish ({type(exc).__name__}); verify destination access and system configuration'
         finally:
-            if process and process.returncode is None:
+            if process:
                 await terminate(process)
         if status == 'completed' and row.get('finish_available'):
             # The user explicitly accepts omitting all remaining known items.

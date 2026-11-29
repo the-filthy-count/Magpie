@@ -93,10 +93,12 @@ def run(spec):
     files = skipped = previously_downloaded = 0
     last = 0.0
     class Events(output.NullOutput):
+        def phase(self, value):
+            emit(phase=value, speed=None)
         def start(self, path):
             nonlocal current_bytes
             current_bytes = 0
-            emit(current_filename=Path(path).name, file_bytes=0, file_total=None, speed=None)
+            emit(phase='downloading', current_filename=Path(path).name, file_bytes=0, file_total=None, speed=None)
         def progress(self, total, downloaded, speed):
             nonlocal last, current_bytes
             if settings['max_file_size'] and (downloaded > settings['max_file_size'] or (total and total > settings['max_file_size'])):
@@ -105,14 +107,14 @@ def run(spec):
             now = time.monotonic()
             if now - last >= .5:
                 last = now
-                emit(bytes=completed_bytes + downloaded, file_bytes=downloaded, file_total=total, speed=speed)
+                emit(phase='downloading', bytes=completed_bytes + downloaded, file_bytes=downloaded, file_total=total, speed=speed)
         def success(self, path):
             nonlocal completed_bytes, files, current_bytes
             # File size after finalization is authoritative, including resume.
             completed_bytes += Path(path).stat().st_size
             current_bytes = 0
             files += 1
-            emit(files=files, bytes=completed_bytes, current_filename=Path(path).name,
+            emit(phase='downloading', files=files, bytes=completed_bytes, current_filename=Path(path).name,
                  file_bytes=None, file_total=None, speed=None)
         def skip(self, path):
             nonlocal previously_downloaded
@@ -153,6 +155,12 @@ def run(spec):
             return super().handle_url(url, metadata)
 
         def handle_directory(self, metadata):
+            if self.extractor.category == 'filester' and self.extractor.subcategory == 'folder':
+                # The pinned extractor stores folder metadata in kwdict and
+                # emits an empty Directory payload, rather than count in metadata.
+                count = self.extractor.kwdict.get('count')
+                if type(count) is int and count > 0:
+                    emit(total_files=count)
             if self.extractor.category == 'pixeldrain':
                 if self.extractor.subcategory == 'album':
                     count = 1 if self.extractor.file_index is not None else metadata.get('album', {}).get('count')

@@ -23,6 +23,7 @@ services:
       MAGPIE_SECURE_COOKIES: ${MAGPIE_SECURE_COOKIES:-false}
       MAGPIE_ALLOWED_HOSTS: ${MAGPIE_ALLOWED_HOSTS:-localhost,127.0.0.1}
       MAGPIE_JOB_TIMEOUT: ${MAGPIE_JOB_TIMEOUT:-86400}
+      MAGPIE_STALL_TIMEOUT: ${MAGPIE_STALL_TIMEOUT:-900}
     init: true
     restart: unless-stopped
     stop_grace_period: 20s

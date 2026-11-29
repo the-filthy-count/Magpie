@@ -42,6 +42,8 @@ def install_video_support(root, settings, events):
                 'js_runtimes': {'node': {'path': str(media_tool_directory() / 'node')}},
                 'remote_components': set(),
                 'postprocessors': [], 'exec_cmd': None,
+                'postprocessor_hooks': [lambda info: getattr(events, 'phase', lambda _: None)(
+                    'downloading' if info.get('status') == 'finished' else 'processing')],
             })
             super().__init__(params, *args, **kwargs)
 

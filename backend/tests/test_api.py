@@ -99,3 +99,11 @@ def test_album_total_persists_and_retry_resets(admin, destination):
     admin.app_ref.state.store.execute("UPDATE jobs SET total_files=20, files=6, status='failed' WHERE id=?", (job['id'],))
     assert admin.get('/api/downloads/' + job['id']).json()['total_files'] == 20
     assert admin.post('/api/downloads/' + job['id'] + '/retry').json()['total_files'] is None
+
+
+def test_system_reports_effective_queue_limit_and_recovery_state(admin):
+    assert admin.patch('/api/settings',json={'concurrency':3}).status_code==200
+    data=admin.get('/api/system').json()
+    assert data['concurrency']==3 and data['active_workers']==0
+    assert data['schedule_paused'] is False
+    assert data['scheduler_error'] is None and data['scheduler_recoveries']==0

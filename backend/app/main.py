@@ -42,7 +42,8 @@ def create_app(config_dir=None, roots=None, start_queue=True):
     config = {'dir': Path(config_dir or os.environ.get('MAGPIE_CONFIG', '/config')).resolve(),
               'roots': [Path(p).resolve() for p in (roots or os.environ.get('MAGPIE_DOWNLOAD_ROOTS', '/downloads').split(':'))],
               'secure': os.environ.get('MAGPIE_SECURE_COOKIES', 'false').lower() == 'true',
-              'job_timeout': int(os.environ.get('MAGPIE_JOB_TIMEOUT', '86400'))}
+              'job_timeout': int(os.environ.get('MAGPIE_JOB_TIMEOUT', '86400')),
+              'stall_timeout': max(0, int(os.environ.get('MAGPIE_STALL_TIMEOUT', '900')))}
     directory = config['dir']
     os.umask(0o077)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -522,9 +523,13 @@ def create_app(config_dir=None, roots=None, start_queue=True):
     @app.get('/api/system', dependencies=[Depends(auth)])
     def system():
         import ctypes
+        from app.downloads.options import schedule_allows
         abi = ctypes.CDLL(None).syscall(444, 0, 0, 1)
         return {**version(), 'health': 'ok', 'landlock_abi': max(0, abi), 'active_workers': len(queue.active),
                 'queue_running': queue.task is not None and not queue.task.done(),
+                'concurrency': store.get('settings')['concurrency'],
+                'schedule_paused': not schedule_allows(store.get('settings')),
+                'scheduler_error': queue.scheduler_error, 'scheduler_recoveries': queue.scheduler_recoveries,
                 'recent_errors': store.all("SELECT id,website,error,completed_at FROM jobs WHERE error IS NOT NULL ORDER BY seq DESC LIMIT 30"),
                 'logs': 'Sanitised job errors appear below. Structured request-free lifecycle logs are written to container stdout.'}
     @app.get('/api/events')

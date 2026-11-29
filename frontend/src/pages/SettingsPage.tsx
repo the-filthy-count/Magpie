@@ -452,7 +452,10 @@ export default function SettingsPage({
               <dt>Queue scheduler</dt>
               <dd>{system?.queue_running ? "Running" : "Stopped"}</dd>
               <dt>Active workers</dt>
-              <dd>{system?.active_workers}</dd>
+              <dd>{system?.active_workers} / {system?.concurrency}</dd>
+              <dt>Scheduling</dt>
+              <dd>{system?.schedule_paused ? "Paused outside download hours" : "Allowed"}</dd>
+              {system?.scheduler_error && <><dt>Last queue issue</dt><dd>{system.scheduler_error} ({system.scheduler_recoveries})</dd></>}
             </dl>
             <button className="icon-button" title="Refresh status" aria-label="Refresh status" onClick={load}>
               <RefreshCw size={18} />
