@@ -139,6 +139,10 @@ class Queue:
                            if row['website'] == c['website'] or row['website'].endswith('.' + c['website'])), None)
             from app.downloads.options import effective_settings
             settings = effective_settings(settings, row['website'], row.get('organisation_override'))
+            from app.models.schemas import ArchiveOptions
+            settings.update(ArchiveOptions.model_validate(json.loads(row.get('archive_options') or '{}')).model_dump())
+            if settings['extract_archives'] and not staging:
+                raise ValueError('Archive extraction requires job-specific staging')
             spec = dict(url=row['url'], destination_path=path, archive=str(archive), cookie=cookie, settings=settings, custom_fields=json.loads(row.get('custom_fields') or '{}'), filename_position=row.get('filename_position') or 'start')
             spec['password'] = row.get('download_password')
             spec['finish_available'] = bool(row.get('finish_available'))
@@ -159,11 +163,12 @@ class Queue:
             process.stdin.close()
             last_progress = last_bytes = time.monotonic()
             phase = 'downloading'
+            phase_started = last_progress
             observed = {}
             stale_after = self.config.get('speed_stale_after', 30)
             stall_timeout = self.config.get('stall_timeout', 900)
             async def events():
-                nonlocal error, last_progress, last_bytes, phase
+                nonlocal error, last_progress, last_bytes, phase, phase_started
                 async for line in process.stdout:
                     try:
                         event = json.loads(line)
@@ -174,9 +179,9 @@ class Queue:
                                 last_progress = clock
                                 if key in ('bytes','file_bytes'):
                                     last_bytes = clock
-                        if event.get('phase') in ('downloading','counting','processing','publishing'):
+                        if event.get('phase') in ('downloading','counting','processing','extracting','publishing'):
                             if event['phase'] != phase:
-                                last_progress = clock
+                                last_progress = phase_started = clock
                             phase = event['phase']
                         if phase != 'downloading' or clock - last_bytes >= stale_after:
                             if 'speed' in event:
@@ -191,7 +196,7 @@ class Queue:
                             continue
                         if 'error' in event:
                             error = str(event['error'])[:500]
-                        allowed = {'files','skipped','previously_downloaded','bytes','speed','current_filename','file_bytes','file_total','total_files','phase','engine','engine_extractor'}
+                        allowed = {'files','skipped','previously_downloaded','extracted_files','extracted_bytes','bytes','speed','current_filename','file_bytes','file_total','total_files','phase','engine','engine_extractor'}
                         updates = {k: v for k, v in event.items() if k in allowed}
                         if updates:
                             self.store.execute('UPDATE jobs SET ' + ','.join(f'{k}=?' for k in updates) + ' WHERE id=?', (*updates.values(), row['id']))
@@ -217,6 +222,10 @@ class Queue:
                         error = 'Download stalled without progress; completed files and partial transfers are retained. Retry to resume.'
                         await terminate(process)
                         break
+                    if phase == 'extracting' and time.monotonic() - phase_started > settings['archive_timeout']:
+                        error = 'Archive extraction exceeded its time limit; staged files are retained for retry'
+                        await terminate(process)
+                        break
                     if time.monotonic() - started > self.config['job_timeout']:
                         error = 'Maximum job duration reached; retry to resume using the archive'
                         await terminate(process)
@@ -235,6 +244,8 @@ class Queue:
                     reader.cancel()
                     await asyncio.gather(reader, return_exceptions=True)
             cancelled = self.store.one('SELECT cancel_requested FROM jobs WHERE id=?', (row['id'],))['cancel_requested']
+            if process.returncode and not error and not cancelled and not self.stopping:
+                error = f'Worker exited unexpectedly (status {process.returncode}); staged files are retained for retry'
             status = 'cancelled' if cancelled else 'interrupted' if self.stopping else 'failed' if process.returncode or error else 'completed'
             if status == 'completed' and staging:
                 try:

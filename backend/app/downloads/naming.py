@@ -33,6 +33,8 @@ class LiveNaming:
         self.last_source = None
         self.db = sqlite3.connect(Path(archive) / ('names-' + spec['job_id'] + '.sqlite3'))
         self.db.execute('CREATE TABLE IF NOT EXISTS names (source TEXT PRIMARY KEY, native TEXT NOT NULL)')
+        self.db.execute('CREATE TABLE IF NOT EXISTS archive_titles (source TEXT PRIMARY KEY, title TEXT NOT NULL)')
+        self.db.execute('CREATE TABLE IF NOT EXISTS archive_sources (source TEXT PRIMARY KEY, original TEXT NOT NULL)')
         self.db.execute('CREATE TABLE IF NOT EXISTS pending (source TEXT PRIMARY KEY, native TEXT NOT NULL, target TEXT NOT NULL, archive_key TEXT)')
         self.archive = Path(archive) / 'archive.sqlite3'
         self.db.commit()
@@ -71,6 +73,11 @@ class LiveNaming:
             # staged files created by an earlier version of the worker.
             if pathfmt.realdirectory and not result.endswith('.') and '%(' not in str(metadata.get('extension', '')):
                 manager.remember(Path(pathfmt.realdirectory) / result, native)
+                from app.downloads.options import gallery_name
+                title=gallery_name(metadata)
+                if title:
+                    manager.db.execute('INSERT OR REPLACE INTO archive_titles VALUES (?,?)', (str((Path(pathfmt.realdirectory)/result).relative_to(manager.root)),title))
+                    manager.db.commit()
             return result
         def finalize(pathfmt, *args, **kwargs):
             source = Path(pathfmt.realpath)
@@ -82,6 +89,12 @@ class LiveNaming:
             result = original_finalize(pathfmt, *args, **kwargs)
             if source.is_file():
                 manager.last_source = source.relative_to(manager.root)
+                original = metadata.get('filename')
+                if isinstance(original,str) and original:
+                    extension = source.suffix
+                    if extension and not original.lower().endswith(extension.lower()):original += extension
+                    manager.db.execute('INSERT OR REPLACE INTO archive_sources VALUES (?,?)', (str(manager.last_source),original))
+                    manager.db.commit()
             if not manager.staged and source.is_file():
                 labels = manager.latest()
                 target = source.with_name(pathfmt.clean_path(pathfmt.clean_segment(custom_filename(native, labels['custom_fields'], labels['filename_position']))))

@@ -31,7 +31,7 @@ from app.database.store import Store
 from app.downloads.queue import Queue, now
 from app.models.schemas import (Credentials, Login, PasswordChange, DownloadCreate,
                                DestinationCreate, DestinationPatch, Settings, JobView, DestinationView,
-                               ApiTokenCreate, ApiTokenView, ApiTokenIssued, NetworkView, DownloadNamingPatch, DownloadPasswordPatch)
+                               ApiTokenCreate, ApiTokenView, ApiTokenIssued, NetworkView, DownloadNamingPatch, DownloadPasswordPatch, ArchiveOptions)
 
 VERSION = '1.0.0'
 TERMINAL = ('partially_complete', 'completed', 'failed', 'cancelled', 'interrupted')
@@ -357,9 +357,10 @@ def create_app(config_dir=None, roots=None, start_queue=True):
                 raise HTTPException(409, 'This URL is already queued for that destination')
             from app.downloads.staging import staging_location
             prefs = store.get('settings')
-            staging = staging_location(dest['path'], ident, prefs, config['roots']) if prefs['publish_when_complete'] else ''
-            db.execute('INSERT INTO jobs (id,url,website,destination_id,destination_name,destination_path,created_at,organisation_override,archive_id,custom_fields,filename_position,staging_path,engine,engine_extractor,total_files,download_password) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                       (ident, body.url, urlsplit(body.url).hostname.lower(), dest['id'], dest['name'], dest['path'], now(), dest['organisation'], dict(row).get('archive_id') or dest['id'], json.dumps(body.custom_fields), body.filename_position, staging, routing['engine'], routing['engine_extractor'], routing.get('total_files'), body.password.get_secret_value() if body.password is not None else None))
+            archive_options = ArchiveOptions.model_validate({k:prefs[k] for k in ArchiveOptions.model_fields}).model_dump()
+            staging = staging_location(dest['path'], ident, prefs, config['roots']) if prefs['publish_when_complete'] or archive_options['extract_archives'] else ''
+            db.execute('INSERT INTO jobs (id,url,website,destination_id,destination_name,destination_path,created_at,organisation_override,archive_id,custom_fields,filename_position,staging_path,engine,engine_extractor,total_files,download_password,archive_options) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                       (ident, body.url, urlsplit(body.url).hostname.lower(), dest['id'], dest['name'], dest['path'], now(), dest['organisation'], dict(row).get('archive_id') or dest['id'], json.dumps(body.custom_fields), body.filename_position, staging, routing['engine'], routing['engine_extractor'], routing.get('total_files'), body.password.get_secret_value() if body.password is not None else None, json.dumps(archive_options)))
         return get_job(ident)
     @app.get('/api/downloads', response_model=list[JobView], dependencies=[Depends(auth)])
     def downloads(status: str = '', website: str = '', destination_id: str = '', q: str = '', since: str = '', until: str = '', limit: int = 200, offset: int = 0):
@@ -600,7 +601,7 @@ def create_app(config_dir=None, roots=None, start_queue=True):
                 if not valid:
                     yield 'event: expired\ndata: {}\n\n'
                     break
-                current = {'downloads': store.all('SELECT id,status,phase,engine,engine_extractor,files,skipped,previously_downloaded,finish_available,cleanup_pending,(download_password IS NOT NULL) AS has_password,total_files,bytes,speed,current_filename,file_bytes,file_total,error,custom_fields,filename_position FROM jobs ORDER BY seq DESC LIMIT 200')}
+                current = {'downloads': store.all('SELECT id,status,phase,engine,engine_extractor,files,skipped,previously_downloaded,finish_available,cleanup_pending,extracted_files,extracted_bytes,(download_password IS NOT NULL) AS has_password,total_files,bytes,speed,current_filename,file_bytes,file_total,error,custom_fields,filename_position FROM jobs ORDER BY seq DESC LIMIT 200')}
                 from app.core.progress import progress_fields
                 current['downloads'] = [{**row, 'has_password': bool(row['has_password']), 'cleanup_pending': bool(row['cleanup_pending']), 'custom_fields': json.loads(row['custom_fields']), **progress_fields(row)} for row in current['downloads']]
                 encoded = json.dumps(current)

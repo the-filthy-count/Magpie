@@ -8,7 +8,8 @@ DEFAULTS = dict(concurrency=2, retries=3, timeout=30, rate_limit=0, theme='dark'
                 retention_days=90, organisation='organised', filename='', directory=[], advanced={}, video_quality='best', video_format='best', playlist='all',
                 media_filter='all', extensions=[], max_files=0, max_file_size=0, subtitles='off',
                 subtitle_languages=['en'], schedule_enabled=False, schedule_start='00:00', schedule_end='00:00',
-                resume_interrupted=False, site_rules=[], publish_when_complete=True, in_progress_path='')
+                resume_interrupted=False, site_rules=[], publish_when_complete=True, in_progress_path='',
+                extract_archives=False, delete_archives=True, archive_max_bytes=107374182400, archive_max_files=10000, archive_timeout=3600)
 
 class Store:
     def __init__(self, path):
@@ -47,6 +48,11 @@ class Store:
                 if name not in columns:
                     db.execute(f'ALTER TABLE jobs ADD COLUMN {name} TEXT')
             Path(self.path).chmod(0o600)
+            for name in ('extracted_files','extracted_bytes'):
+                if name not in columns:
+                    db.execute(f'ALTER TABLE jobs ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0')
+            if 'archive_options' not in columns:
+                db.execute('ALTER TABLE jobs ADD COLUMN archive_options TEXT')
             if 'cleanup_pending' not in columns:
                 db.execute('ALTER TABLE jobs ADD COLUMN cleanup_pending INTEGER NOT NULL DEFAULT 0')
             if 'download_password' not in columns:

@@ -15,6 +15,16 @@ export default function DownloadPreferences({draft,update}:{draft:any;update:(ke
       <label className="preference-check wide"><input type="checkbox" checked={draft.publish_when_complete!==false} onChange={e=>update('publish_when_complete',e.target.checked)}/>Publish only when the whole download completes</label>
       {draft.publish_when_complete!==false && <div className="wide"><label htmlFor="in-progress-path">In Progress location</label><PathPicker inputId="in-progress-path" value={draft.in_progress_path||''} onChange={value=>update('in_progress_path',value)} disabled={false} required={false}/><small>Leave empty for a hidden folder in each destination, or choose a dedicated writable folder inside a permitted mount.</small></div>}
     </div>
+    <div className="preference-heading"><h3>Archive extraction</h3><HelpTooltip label="Archive extraction information" icon={<Info size={18}/>}>Applies to new jobs and is retained for retries. Organised and custom layouts preserve a folder per archive and its internal directories. Flat layouts put extracted files directly in the destination; Flat with gallery name prefixes each filename when a gallery title is available. Conflicting flattened filenames stop extraction without overwriting files. Extraction always uses job-specific staging. Split RAR and 7z volumes are grouped using original filenames. Links, unsafe paths, encrypted or unsupported archives fail without removing originals. Nested archives are not automatically unpacked. Cleanup runs only after every archive set extracts successfully.</HelpTooltip></div>
+    <div className="form-grid">
+      <label className="preference-check wide"><input type="checkbox" checked={!!draft.extract_archives} onChange={e=>update('extract_archives',e.target.checked)}/>Extract downloaded archives</label>
+      {draft.extract_archives && <>
+        <label className="preference-check wide"><input type="checkbox" checked={draft.delete_archives!==false} onChange={e=>update('delete_archives',e.target.checked)}/>Remove archives after successful extraction</label>
+        <label>Maximum extracted size per job (GiB)<input type="number" min={1} max={10240} value={(draft.archive_max_bytes??107374182400)/1073741824} onChange={e=>update('archive_max_bytes',Math.round(Number(e.target.value)*1073741824))}/></label>
+        <label>Maximum archive entries per job<input type="number" min={1} max={1000000} value={draft.archive_max_files??10000} onChange={e=>update('archive_max_files',Number(e.target.value))}/><small>Files and folders count towards this limit.</small></label>
+        <label>Extraction time limit (minutes)<input type="number" min={1} max={1440} value={(draft.archive_timeout??3600)/60} onChange={e=>update('archive_timeout',Math.round(Number(e.target.value)*60))}/></label>
+      </>}
+    </div>
     <div className="preference-heading"><h3>Media and video</h3><HelpTooltip label="Video and file filtering information" icon={<Info size={18}/>}>
       Quality, format and subtitle preferences apply to yt-dlp video downloads. MP4 is preferred when offered, without transcoding. Filters use extractor metadata; unknown extensions are excluded when filtering. Gallery title prefixes fall back to native filenames when no gallery title exists.
     </HelpTooltip></div>

@@ -111,7 +111,14 @@ class SiteRule(Strict):
     def filename_valid(cls,v):
         return safe_template(v) if v else v
 
-class Settings(Strict):
+class ArchiveOptions(Strict):
+    extract_archives: bool = False
+    delete_archives: bool = True
+    archive_max_bytes: int = Field(default=107374182400, ge=1048576, le=10995116277760)
+    archive_max_files: int = Field(default=10000, ge=1, le=1000000)
+    archive_timeout: int = Field(default=3600, ge=60, le=86400)
+
+class Settings(ArchiveOptions):
     concurrency: int = Field(default=2, ge=1, le=5)
     retries: int = Field(default=3, ge=0, le=20)
     timeout: int = Field(default=30, ge=5, le=300)
@@ -210,7 +217,16 @@ class JobView(BaseModel):
     attempts: int
     custom_fields: dict[str,str] = Field(default_factory=dict)
     filename_position: Literal['start','end'] = 'start'
-    phase: Literal['downloading','counting','processing','publishing','incomplete'] = 'downloading'
+    phase: Literal['downloading','counting','processing','extracting','publishing','incomplete'] = 'downloading'
+    extracted_files: int = 0
+    extracted_bytes: int = 0
+    archive_options: ArchiveOptions = Field(default_factory=ArchiveOptions)
+
+    @field_validator('archive_options',mode='before')
+    @classmethod
+    def archive_options_json(cls,value):
+        return json.loads(value) if isinstance(value,str) else value or {}
+
     cleanup_pending: bool = False
     has_password: bool = False
 

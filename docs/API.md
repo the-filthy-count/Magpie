@@ -244,3 +244,10 @@ Supply an optional `password` in the request body when submitting a protected li
 The password is an exact string of 1–256 characters; leading/trailing spaces are preserved. NUL and line breaks are rejected. This is a gallery/file access password, separate from the Magpie administrator password or website account login. Filester files and folders are verified with the bundled gallery-dl extractor. Other gallery-dl extractors use their native password support; yt-dlp receives a video password where supported by the site. Unsupported password flows still fail normally.
 
 REST and SSE expose only `has_password: true/false`. Password values are never returned or included in command-line arguments, environment variables, or application logs. Pending/failed job passwords are kept in the private `/config` SQLite database for retries and restarts, and cleared on successful or partial completion. Removing a job or clearing its history removes the saved password from its record. Passwords are not encrypted at rest; the database has `0600` permissions and `/config` is private.
+
+
+### Archive extraction settings
+
+`PATCH /api/settings` accepts `extract_archives` (default false), `delete_archives` (default true), `archive_max_bytes` (default 107374182400), `archive_max_files` (default 10000, including directories), and `archive_timeout` (seconds, default 3600). Administrator authentication is required. Settings apply to new jobs; retries retain their original options.
+
+Download responses include `archive_options`, `extracted_files`, `extracted_bytes`, and the `extracting` phase. Live events include extraction counters and phase changes. File and album percentages continue to measure downloaded source files, separately from extraction.

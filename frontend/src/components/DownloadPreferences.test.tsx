@@ -28,3 +28,15 @@ it('configures staging storage and direct publication',()=>{
  fireEvent.click(screen.getByLabelText('Publish only when the whole download completes'));
  expect(update).toHaveBeenCalledWith('publish_when_complete',false);
 });
+
+it('configures archive extraction, cleanup and resource limits',()=>{
+ const update=vi.fn();render(<DownloadPreferences draft={{...draft,extract_archives:true,delete_archives:true}} update={update}/>);
+ fireEvent.click(screen.getByLabelText('Extract downloaded archives'));
+ expect(update).toHaveBeenCalledWith('extract_archives',false);
+ fireEvent.click(screen.getByLabelText('Remove archives after successful extraction'));
+ expect(update).toHaveBeenCalledWith('delete_archives',false);
+ fireEvent.change(screen.getByLabelText('Maximum extracted size per job (GiB)'),{target:{value:'5'}});
+ expect(update).toHaveBeenCalledWith('archive_max_bytes',5368709120);
+ fireEvent.change(screen.getByLabelText('Extraction time limit (minutes)'),{target:{value:'10'}});
+ expect(update).toHaveBeenCalledWith('archive_timeout',600);
+});

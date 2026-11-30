@@ -39,10 +39,13 @@ export type Job = {
   total_files?: number | null;
   engine?: 'gallery-dl' | 'yt-dlp' | null;
   engine_extractor?: string | null;
-  phase?: 'downloading' | 'counting' | 'processing' | 'publishing' | 'incomplete';
+  phase?: 'downloading' | 'counting' | 'processing' | 'extracting' | 'publishing' | 'incomplete';
   finish_available?: boolean;
   has_password?: boolean;
   cleanup_pending?: boolean;
+  extracted_files?: number;
+  extracted_bytes?: number;
+  archive_options?: {extract_archives:boolean;delete_archives:boolean};
   staging_path?: string | null;
   file_progress_percent?: number | null;
   album_progress_percent?: number | null;

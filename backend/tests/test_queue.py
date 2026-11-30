@@ -293,3 +293,29 @@ print(json.dumps(dict(files=1)),flush=True)
         await q.execute(store.one('SELECT * FROM jobs'),store.get('settings'))
         assert store.one('SELECT status FROM jobs')['status']=='completed'
     asyncio.run(scenario())
+
+
+def test_archive_extraction_deadline_releases_worker(tmp_path,monkeypatch):
+    import sys,time,json
+    from types import SimpleNamespace
+    import app.downloads.queue as queue_module
+    original=asyncio.create_subprocess_exec
+    offset=[0]
+    monkeypatch.setattr(queue_module,'time',SimpleNamespace(monotonic=lambda:time.monotonic()+offset[0]))
+    async def engine(*args,**kwargs):
+        return await original(sys.executable,'-c',"import json,sys,time;sys.stdin.readline();print(json.dumps({'phase':'extracting'}),flush=True);time.sleep(120)",**kwargs)
+    monkeypatch.setattr(asyncio,'create_subprocess_exec',engine)
+    async def scenario():
+        root=tmp_path/'media';root.mkdir();store=Store(tmp_path/'db.sqlite3');insert(store,'job','downloading')
+        store.execute('UPDATE jobs SET destination_path=?,archive_options=?',(str(root),json.dumps({'extract_archives':True,'archive_timeout':60})))
+        q=Queue(store,{'dir':tmp_path,'roots':[root],'job_timeout':86400,'stall_timeout':.1})
+        task=asyncio.create_task(q.execute(store.one("SELECT * FROM jobs WHERE id='job'"),store.get('settings')))
+        try:
+            await wait_until(lambda:store.one("SELECT phase FROM jobs WHERE id='job'")['phase']=='extracting')
+            offset[0]=61
+            await asyncio.wait_for(task,5)
+            row=store.one("SELECT * FROM jobs WHERE id='job'")
+            assert row['status']=='failed' and 'extraction exceeded its time limit' in row['error']
+        finally:
+            if not task.done():q.stopping=True;await task
+    asyncio.run(scenario())

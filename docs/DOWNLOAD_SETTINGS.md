@@ -130,3 +130,16 @@ Job cards distinguish **previously downloaded** (archive hits or existing files)
 ### Protected download links
 
 Use the **key** button beside the URL field to enter an optional gallery or file password before Pluck. The field is masked and cleared after the job is accepted. Queued or failed jobs have a key button to set, replace or remove their saved password; retry a failed job after saving. Cancel a running job before replacing its password. This works where the website's download engine supports link passwords, including Filester files and folders. It does not unlock encrypted ZIP/RAR archives.
+
+
+## Archive extraction
+
+Enable **Extract downloaded archives** in Settings to unpack ZIP, 7z, RAR and TAR archives (including gzip, bzip2, xz and zstd compressed TAR). Supported multipart RAR and split 7z/ZIP volumes are grouped by their original filenames. All volumes must be available; some archive variants are unsupported. Encrypted archives are unsupported. The protected-link password is not an archive password.
+
+Extraction is off by default. When enabled, **Remove archives after successful extraction** defaults to on. Turn it off to keep both archives and extracted files. Every archive set must extract successfully before any original archives are removed. Organised and custom layouts create a folder per archive, preserving internal directories. Flat puts all extracted files directly in the destination. Flat with gallery name also prefixes each extracted filename with the gallery title when available, otherwise it uses the plain filename. User tags apply afterwards as the selected prefix or suffix. Duplicate flattened filenames stop extraction and keep the originals; files are never silently overwritten. Nested archives are kept as files. Existing files are never overwritten with different contents.
+
+These settings are captured when a job is created and retained for retries. They do not process existing destination files. Extraction always uses the job’s In Progress folder, even when immediate publication is selected. Files move to the destination after extraction succeeds. Failed extraction retains staging data and originals for retry or history deletion.
+
+Defaults limit extraction to 100 GiB, 10,000 entries (files and folders), and 60 minutes per job. These limits are configurable. Unsafe paths, links, special files, incomplete volumes and corrupt data are rejected. Extraction requires additional disk space alongside the downloaded archives.
+
+Download file/album progress continues to describe the source download. The `extracting` phase and `extracted_files` / `extracted_bytes` counters describe extraction separately; Magpie does not invent an extraction percentage.

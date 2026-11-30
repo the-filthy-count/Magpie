@@ -22,7 +22,7 @@ export default function JobCard({
     ? Math.min(100, (j.file_bytes / j.file_total) * 100) : null;
   const singleFile = j.total_files === 1;
   const shared = handled === 1 ? 100 : handled === 0 ? measuredFile : null;
-  const pct = j.file_progress_percent !== undefined ? j.file_progress_percent : singleFile ? shared : measuredFile;
+  const pct = j.phase === "extracting" ? null : j.file_progress_percent !== undefined ? j.file_progress_percent : singleFile ? shared : measuredFile;
   const albumPct = j.album_progress_percent !== undefined ? j.album_progress_percent : singleFile ? shared
     : j.total_files && j.total_files >= handled ? (handled / j.total_files) * 100 : null;
   return (
@@ -45,7 +45,7 @@ export default function JobCard({
             {j.status === "downloading" && (
               <LoaderCircle className="spin" size={11} />
             )}{" "}
-            {j.cleanup_pending ? 'Deletion pending' : j.status === 'partially_complete' || (j.status === 'completed' && j.finish_available) ? 'Partially complete' : j.status === 'downloading' && j.phase === 'counting' ? 'Counting files' : j.status === 'downloading' && j.phase === 'processing' ? 'Processing' : j.status === 'downloading' && j.phase === 'publishing' ? 'Publishing' : j.status.charAt(0).toUpperCase() + j.status.slice(1)}
+            {j.cleanup_pending ? 'Deletion pending' : j.status === 'partially_complete' || (j.status === 'completed' && j.finish_available) ? 'Partially complete' : j.status === 'downloading' && j.phase === 'counting' ? 'Counting files' : j.status === 'downloading' && j.phase === 'extracting' ? 'Extracting' : j.status === 'downloading' && j.phase === 'processing' ? 'Processing' : j.status === 'downloading' && j.phase === 'publishing' ? 'Publishing' : j.status.charAt(0).toUpperCase() + j.status.slice(1)}
           </span>
         </div>
         <div className="job-url" title={j.url}>
@@ -64,6 +64,7 @@ export default function JobCard({
             {bytes(j.bytes)}
             {j.speed != null ? " · " + bytes(j.speed) + "/s" : ""}
           </span>
+          {!!j.extracted_files && <span>{j.extracted_files} extracted · {bytes(j.extracted_bytes||0)}</span>}
           {j.custom_fields?.tag && <span title="Filename tag"><Tags size={12}/>{j.custom_fields.tag} · {j.filename_position==='end'?'suffix':'prefix'}</span>}
           {!active(j) && (
             <span className="job-time">{date(j.completed_at)}</span>
@@ -129,7 +130,7 @@ export default function JobCard({
               )}
             </div>
             <small className="current-file">
-              {j.current_filename || (j.phase === "counting" ? "Counting album files…" : "Finding media…")}
+              {(j.phase === "extracting" ? "Extracting archives…" : j.current_filename) || (j.phase === "counting" ? "Counting album files…" : "Finding media…")}
               {pct !== null && <span>Current file · {pct.toFixed(0)}%</span>}
             </small>
             <div className={"progress album-progress " + (albumPct === null ? "indeterminate" : "")}>
@@ -151,6 +152,7 @@ export default function JobCard({
             <dd>{j.destination_path}</dd>
             {j.staging_path && <><dt>In Progress</dt><dd>{j.staging_path}</dd></>}
             {Object.keys(j.custom_fields||{}).length>0 && <><dt>Filename fields</dt><dd>{Object.values(j.custom_fields||{}).join(' · ')} · {j.filename_position==='end'?'suffix':'prefix'}</dd></>}
+            <dt>Archive extraction</dt><dd>{j.archive_options?.extract_archives ? j.archive_options.delete_archives ? "Extract and remove archives" : "Extract and keep archives" : "Off"}</dd>
             <dt>Download password</dt><dd>{j.has_password ? "Configured" : "Not configured"}</dd>
             <dt>Queued</dt>
             <dd>{date(j.created_at)}</dd>

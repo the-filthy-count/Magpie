@@ -12,6 +12,47 @@ def emit(**event):
     print(json.dumps(event), flush=True)
 
 
+def settings_extract_enabled(spec):
+    return bool(spec.get('settings',{}).get('extract_archives'))
+
+def clean_staging(root):
+    import shutil
+    for child in root.iterdir():
+        if child.is_dir() and not child.is_symlink():shutil.rmtree(child)
+        else:child.unlink()
+
+
+def archive_processing(root, archive, spec, live_naming):
+    from app.database.store import DEFAULTS
+    settings={**DEFAULTS,**spec['settings']}
+    if not settings['extract_archives']:return set()
+    from app.downloads.extraction import ArchiveError,extract_archives
+    if not spec.get('publish_destination'):
+        raise ArchiveError('Archive extraction requires In Progress storage')
+    candidates={}
+    if live_naming:
+        originals=dict(live_naming.db.execute('SELECT source,original FROM archive_sources'))
+        titles=dict(live_naming.db.execute('SELECT source,title FROM archive_titles'))
+        for source,native in live_naming.db.execute('SELECT source,native FROM names'):
+            if (root/source).is_file():candidates[source]={'original':originals.get(source),'native':native,'gallery':titles.get(source,'')}
+    else:
+        for path in root.rglob('*'):
+            if path.is_file() and not any(p.startswith('.magpie-') for p in path.relative_to(root).parts):
+                relative=str(path.relative_to(root));candidates[relative]={'original':path.name,'native':path.name}
+    return extract_archives(root,archive,settings,candidates,emit,allow_new_sources=live_naming is not None)
+
+
+def publication_mapper(live_naming, extracted):
+    from app.downloads.options import custom_filename
+    labels=live_naming.latest(freeze=True) if live_naming else {'custom_fields':{},'filename_position':'start'}
+    native=live_naming.mapper(labels) if live_naming else lambda value:value
+    def mapper(relative):
+        if relative in extracted:
+            return relative.with_name(custom_filename(relative.name,labels['custom_fields'],labels['filename_position']))
+        return native(relative)
+    return mapper
+
+
 def run(spec):
     from gallery_dl import config, job, output, exception
     root = Path(spec['destination_path']).resolve(strict=True)
@@ -20,6 +61,7 @@ def run(spec):
     if publish_destination:
         from app.downloads.staging import merge_archive
         merge_archive(Path(spec['published_archive']) / 'archive.sqlite3', archive / 'archive.sqlite3')
+    from app.downloads.extraction import ArchiveError,already_published,mark_published
     if spec.get('finish_available'):
         if not publish_destination:
             raise ValueError('In Progress storage is required')
@@ -27,13 +69,20 @@ def run(spec):
         from app.downloads.naming import LiveNaming
         naming = LiveNaming(root, archive, spec)
         landlock([root, archive, publish_destination, Path(spec['published_archive'])])
+        try:
+            if settings_extract_enabled(spec) and already_published(archive,publish_destination,emit):
+                return 0
+            extracted=archive_processing(root,archive,spec,naming)
+        except ArchiveError as exc:
+            emit(error=str(exc));return 1
         emit(phase='publishing', speed=None)
-        mapper = naming.mapper(naming.latest(freeze=True))
+        mapper = publication_mapper(naming,extracted)
         published = publish_files(root, publish_destination, spec['job_id'], mapper=mapper, available_only=True)
         if not published and not spec.get('previously_skipped'):
             emit(error='No completed files are available in In Progress; nothing was published.')
             return 1
         merge_archive(archive / 'archive.sqlite3', Path(spec['published_archive']) / 'archive.sqlite3')
+        if settings_extract_enabled(spec):mark_published(archive,publish_destination,mapper)
         # Remove only successfully published sources after the archive commits.
         # Unfinished downloads remain untouched for manual recovery.
         from app.downloads.staging import remove_published_sources
@@ -137,6 +186,12 @@ def run(spec):
     install_path_boundary(root, settings['organisation'] == 'organised', settings['max_file_size'])
     guard_network()
     landlock([root, archive] + ([publish_destination, Path(spec['published_archive'])] if publish_destination else []))
+    if settings['extract_archives']:
+        try:
+            if already_published(archive,publish_destination,emit):
+                clean_staging(root);return 0
+        except ArchiveError as exc:
+            emit(error=str(exc));return 1
     validate_url(spec['url'])
     videos_seen = 0
     filester_count = None
@@ -227,25 +282,28 @@ def run(spec):
         live_naming.finish_pending()
         if live_naming.last_source:
             emit(current_filename=live_naming.last_source.name)
+    extracted=set()
+    if not task.status:
+        try:
+            extracted=archive_processing(root,archive,spec,live_naming)
+        except ArchiveError as exc:
+            emit(error=str(exc));return 1
     if not task.status and publish_destination:
         emit(phase='publishing', speed=None)
         from app.downloads.staging import publish_files, merge_archive
         try:
-            mapper = live_naming.mapper(live_naming.latest(freeze=True)) if live_naming else None
+            mapper = publication_mapper(live_naming,extracted)
             publish_files(root, publish_destination, spec['job_id'], mapper=mapper)
         except FileExistsError:
             emit(error='Publication found a conflicting destination filename. Existing files were not overwritten; staged files are retained for retry.')
             return 1
         merge_archive(archive / 'archive.sqlite3', Path(spec['published_archive']) / 'archive.sqlite3')
-        if live_naming and live_naming.last_source:
-            emit(current_filename=mapper(live_naming.last_source).name)
+        if settings['extract_archives']:mark_published(archive,publish_destination,mapper)
+        last_file=sorted(extracted)[-1] if extracted else live_naming.last_source if live_naming else None
+        if last_file is not None:
+            emit(current_filename=mapper(last_file).name)
         # Sources are retained until every file is published and the shared archive commits.
-        import shutil
-        for child in root.iterdir():
-            if child.is_dir() and not child.is_symlink():
-                shutil.rmtree(child)
-            else:
-                child.unlink()
+        clean_staging(root)
     return task.status
 
 
