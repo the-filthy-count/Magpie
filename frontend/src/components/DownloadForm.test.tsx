@@ -57,6 +57,9 @@ it('lets users pick album files and keeps destination, tags and password',async(
  await screen.findByRole('dialog',{name:'Choose files to download'});
  const checkbox=await screen.findByRole('checkbox',{name:/one.jpg/});
  expect(screen.getByRole('checkbox',{name:/blocked.zip/})).toBeDisabled();
+ expect(screen.getByRole('button',{name:'Select all'})).toHaveAttribute('title','Select all');
+ expect(screen.getByRole('button',{name:'Select all'}).textContent).toBe('');
+ expect(screen.getByRole('button',{name:'Select none'}).textContent).toBe('');
  fireEvent.click(screen.getByRole('button',{name:'Select none'}));
  expect(screen.getByRole('button',{name:'Download selected (0)'})).toBeDisabled();
  fireEvent.click(screen.getByRole('button',{name:'Select all'}));
