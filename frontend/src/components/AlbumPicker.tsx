@@ -16,7 +16,7 @@ export default function AlbumPicker({preview,error,busy,onClose,onRetry,onConfir
    <label className="sr-only" htmlFor="album-search">Search album files</label><input id="album-search" type="search" placeholder="Search files…" value={query} onChange={e=>setQuery(e.target.value)} disabled={busy}/>
    <div className="album-selection-tools"><span aria-live="polite">{selected.size} of {files.length} selected</span><button type="button" className="text-button" disabled={busy} onClick={()=>setSelected(new Set(files.filter(f=>f.available).map(f=>f.id)))}>Select all</button><button type="button" className="text-button" disabled={busy} onClick={()=>setSelected(new Set())}>Select none</button></div>
    <div className="album-files">{files.filter(f=>f.name.toLowerCase().includes(query.toLowerCase())).map(f=><label className="album-file" key={f.id}>
-    <input type="checkbox" checked={selected.has(f.id)} disabled={busy||!f.available} onChange={e=>{const checked=e.target.checked;setSelected(current=>{const next=new Set(current);if(checked)next.add(f.id);else next.delete(f.id);return next;});}}/><File size={17}/><span>{f.name}{!f.available&&<small>Unavailable on source website</small>}</span><small>{sizeLabel(f.size)}</small>
+    <input type="checkbox" checked={selected.has(f.id)} disabled={busy||!f.available} onChange={e=>{const checked=e.target.checked;setSelected(current=>{const next=new Set(current);if(checked)next.add(f.id);else next.delete(f.id);return next;});}}/><File size={17}/><span title={f.available?f.name:`${f.name} — Unavailable on source website`}>{f.name}{!f.available&&<small>Unavailable on source website</small>}</span><small>{sizeLabel(f.size)}</small>
    </label>)}</div>
   </>}
   <div className="button-row">

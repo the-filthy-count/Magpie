@@ -2236,8 +2236,10 @@ img.avatar { display:block; object-fit:cover; border:0; background:transparent; 
 .album-selection-tools { display:flex; align-items:center; gap:16px; margin:16px 0; flex-wrap:wrap; }
 .album-selection-tools>span { margin-right:auto; }
 .album-files { max-height: min(50dvh,500px); overflow:auto; border-block:1px solid var(--border); margin-bottom:20px; }
-.album-file { margin:0; display:flex; align-items:center; gap:12px; padding:12px 4px; border-bottom:1px solid var(--border); cursor:pointer; }
-.album-file>input { padding:0; width:18px; height:18px; flex:none; margin:0; accent-color:#005f60; }
-.album-file>span { flex:1; min-width:0; overflow-wrap:anywhere; }
-.album-file small { display:block; flex:none; }
-.album-file>svg { flex:none; }
+/* Override the download form's column labels inside the album dialog. */
+.album-dialog label.album-file { margin:0; display:grid; grid-template-columns:18px 17px minmax(0,1fr) auto; align-items:center; gap:12px; min-height:44px; padding:10px 4px; border-bottom:1px solid var(--border); cursor:pointer; text-align:left; }
+.album-dialog label.album-file>input { padding:0; width:18px; height:18px; margin:0; accent-color:#005f60; }
+.album-dialog label.album-file>span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.album-dialog label.album-file small { display:inline; white-space:nowrap; }
+.album-dialog label.album-file>span small { margin-left:8px; }
+.album-dialog label.album-file>svg { display:block; }
