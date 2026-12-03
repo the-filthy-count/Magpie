@@ -31,7 +31,7 @@ from app.database.store import Store
 from app.downloads.queue import Queue, now
 from app.models.schemas import (Credentials, Login, PasswordChange, DownloadCreate,
                                DestinationCreate, DestinationPatch, Settings, JobView, DestinationView,
-                               ApiTokenCreate, ApiTokenView, ApiTokenIssued, NetworkView, DownloadNamingPatch, DownloadPasswordPatch, ArchiveOptions)
+                               ApiTokenCreate, ApiTokenView, ApiTokenIssued, NetworkView, DownloadNamingPatch, DownloadPasswordPatch, ArchiveOptions, DownloadPreview, PreviewView)
 
 VERSION = '1.0.0'
 TERMINAL = ('partially_complete', 'completed', 'failed', 'cancelled', 'interrupted')
@@ -58,6 +58,7 @@ def create_app(config_dir=None, roots=None, start_queue=True):
     from app.core.network import NetworkInfo
     network = NetworkInfo()
     attempts = defaultdict(deque)
+    preview_slots=asyncio.Semaphore(2)
     @asynccontextmanager
     async def lifespan(app):
         lock = open(directory / 'scheduler.lock', 'a')
@@ -121,7 +122,7 @@ def create_app(config_dir=None, roots=None, start_queue=True):
             if not token_row:
                 raise HTTPException(401, 'API token is invalid, expired or revoked')
             path, method = request.url.path, request.method
-            allowed = (method == 'GET' and (path in ('/api/destinations', '/api/downloads', '/api/events', '/api/version', '/api/openapi.json') or re.fullmatch(r'/api/downloads/[a-f0-9]{32}', path))) or (method == 'POST' and (path == '/api/downloads' or re.fullmatch(r'/api/downloads/[a-f0-9]{32}/(cancel|retry|finish-available)', path))) or (method == 'PATCH' and re.fullmatch(r'/api/downloads/[a-f0-9]{32}(?:/password)?', path)) or (method == 'DELETE' and (path == '/api/downloads' or re.fullmatch(r'/api/downloads/[a-f0-9]{32}', path)))
+            allowed = (method == 'GET' and (path in ('/api/destinations', '/api/downloads', '/api/events', '/api/version', '/api/openapi.json') or re.fullmatch(r'/api/downloads/[a-f0-9]{32}', path))) or (method == 'POST' and (path in ('/api/downloads','/api/downloads/preview') or re.fullmatch(r'/api/downloads/[a-f0-9]{32}/(cancel|retry|finish-available)', path))) or (method == 'PATCH' and re.fullmatch(r'/api/downloads/[a-f0-9]{32}(?:/password)?', path)) or (method == 'DELETE' and (path == '/api/downloads' or re.fullmatch(r'/api/downloads/[a-f0-9]{32}', path)))
             if not allowed:
                 raise HTTPException(403, 'API tokens can submit, monitor, cancel, retry or finish downloads with available files, delete finished history and read destinations')
             return {'api_token': token_row['id'], 'token': digest}
@@ -330,14 +331,63 @@ def create_app(config_dir=None, roots=None, start_queue=True):
         if not row:
             raise HTTPException(404, 'Download not found')
         return row
+    def preview_fingerprint(url,password):
+        return hashlib.sha256(json.dumps([url,password]).encode()).hexdigest()
+
+    @app.post('/api/downloads/preview',response_model=PreviewView)
+    async def download_preview(body: DownloadPreview,session=Depends(auth)):
+        validate_url(body.url)
+        from app.downloads.routing import route_url
+        if route_url(body.url).get('total_files')==1:
+            return {'single_file':True}
+        owner=session['token']
+        clock=time.time()
+        recent=attempts['preview:'+owner]
+        while recent and recent[0]<clock-60:recent.popleft()
+        if len(recent)>=6 or preview_slots.locked():
+            raise HTTPException(429,'Album listing is busy; try again shortly')
+        recent.append(clock)
+        from app.downloads.preview import preview_files
+        website=urlsplit(body.url).hostname.lower()
+        cookies=store.all('SELECT * FROM cookies')
+        cookie=next((str(directory/'cookies'/(c['id']+'.txt')) for c in cookies if website==c['website'] or website.endswith('.'+c['website'])),None)
+        password=body.password.get_secret_value() if body.password is not None else None
+        from app.downloads.options import effective_settings
+        async with preview_slots:
+            with tempfile.TemporaryDirectory(prefix='magpie-preview-') as root:
+                try:
+                    result=await preview_files(dict(url=body.url,password=password,cookie=cookie,root=root,settings=effective_settings(store.get('settings'),website)))
+                except ValueError as exc:raise HTTPException(422,str(exc)) from None
+        result=PreviewView.model_validate(result)
+        if not result.files:raise HTTPException(422,'No files were found in this album')
+        ident=uuid.uuid4().hex
+        with store.db() as db:
+            db.execute('DELETE FROM download_previews WHERE expires<?',(clock,))
+            db.execute('DELETE FROM download_previews WHERE id IN (SELECT id FROM download_previews WHERE owner=? ORDER BY expires DESC LIMIT -1 OFFSET 9)',(owner,))
+            if db.execute('SELECT COUNT(*) FROM download_previews').fetchone()[0]>=200:
+                raise HTTPException(429,'Too many pending album selections; try again later')
+            db.execute('INSERT INTO download_previews VALUES (?,?,?,?,?)',(ident,owner,preview_fingerprint(body.url,password),time.time()+900,json.dumps([f.model_dump() for f in result.files])))
+        return {**result.model_dump(),'preview_id':ident}
+
     @app.post('/api/downloads', response_model=JobView, status_code=201, dependencies=[Depends(auth)])
-    def create_download(body: DownloadCreate):
+    def create_download(body: DownloadCreate,session=Depends(auth)):
         validate_url(body.url)
         from app.downloads.routing import route_url
         routing = route_url(body.url)
         ident = uuid.uuid4().hex
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
+            selected=None
+            if body.preview_id:
+                listing=db.execute('SELECT * FROM download_previews WHERE id=? AND owner=? AND expires>?',(body.preview_id,session['token'],time.time())).fetchone()
+                password=body.password.get_secret_value() if body.password is not None else None
+                if not listing or not secrets.compare_digest(listing['fingerprint'],preview_fingerprint(body.url,password)):
+                    raise HTTPException(409,'Album selection expired or the link/password changed; list the album again')
+                available={f['id'] for f in json.loads(listing['files']) if f['available']}
+                if not set(body.selected_files).issubset(available):
+                    raise HTTPException(422,'Selection contains unavailable or unknown files')
+                selected=json.dumps(body.selected_files)
+                db.execute('DELETE FROM download_previews WHERE id=?',(body.preview_id,))
             if body.category is not None:
                 matches = [dict(d) for d in db.execute('SELECT * FROM destinations')
                            if d['name'].strip().casefold() == body.category.casefold()]
@@ -359,8 +409,8 @@ def create_app(config_dir=None, roots=None, start_queue=True):
             prefs = store.get('settings')
             archive_options = ArchiveOptions.model_validate({k:prefs[k] for k in ArchiveOptions.model_fields}).model_dump()
             staging = staging_location(dest['path'], ident, prefs, config['roots']) if prefs['publish_when_complete'] or archive_options['extract_archives'] else ''
-            db.execute('INSERT INTO jobs (id,url,website,destination_id,destination_name,destination_path,created_at,organisation_override,archive_id,custom_fields,filename_position,staging_path,engine,engine_extractor,total_files,download_password,archive_options) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                       (ident, body.url, urlsplit(body.url).hostname.lower(), dest['id'], dest['name'], dest['path'], now(), dest['organisation'], dict(row).get('archive_id') or dest['id'], json.dumps(body.custom_fields), body.filename_position, staging, routing['engine'], routing['engine_extractor'], routing.get('total_files'), body.password.get_secret_value() if body.password is not None else None, json.dumps(archive_options)))
+            db.execute('INSERT INTO jobs (id,url,website,destination_id,destination_name,destination_path,created_at,organisation_override,archive_id,custom_fields,filename_position,staging_path,engine,engine_extractor,total_files,download_password,archive_options,selected_files) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                       (ident, body.url, urlsplit(body.url).hostname.lower(), dest['id'], dest['name'], dest['path'], now(), dest['organisation'], dict(row).get('archive_id') or dest['id'], json.dumps(body.custom_fields), body.filename_position, staging, routing['engine'], routing['engine_extractor'], len(body.selected_files) if body.selected_files else routing.get('total_files'), body.password.get_secret_value() if body.password is not None else None, json.dumps(archive_options), selected))
         return get_job(ident)
     @app.get('/api/downloads', response_model=list[JobView], dependencies=[Depends(auth)])
     def downloads(status: str = '', website: str = '', destination_id: str = '', q: str = '', since: str = '', until: str = '', limit: int = 200, offset: int = 0):
@@ -625,7 +675,7 @@ def create_app(config_dir=None, roots=None, start_queue=True):
                     continue
                 if path in ('/api/health', '/api/auth/setup', '/api/auth/login', '/api/auth/status'):
                     continue
-                allowed = app_access and (method == 'get' or (method == 'post' and (path == '/api/downloads' or path.endswith(('/cancel', '/retry', '/finish-available')))) or (method == 'patch' and path in ('/api/downloads/{ident}', '/api/downloads/{ident}/password')) or (method == 'delete' and (path == '/api/downloads' or path == '/api/downloads/{ident}')))
+                allowed = app_access and (method == 'get' or (method == 'post' and (path in ('/api/downloads','/api/downloads/preview') or path.endswith(('/cancel', '/retry', '/finish-available')))) or (method == 'patch' and path in ('/api/downloads/{ident}', '/api/downloads/{ident}/password')) or (method == 'delete' and (path == '/api/downloads' or path == '/api/downloads/{ident}')))
                 operation['security'] = [{'AdminSession': []}] + ([{'AppToken': []}] if allowed else [])
         return schema
     # SPA fallback must not hide unknown API endpoints.

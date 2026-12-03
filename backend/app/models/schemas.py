@@ -22,10 +22,32 @@ class DownloadPasswordPatch(Strict):
             raise ValueError('Download passwords cannot contain NUL or line breaks')
         return value
 
+class DownloadPreview(Strict):
+    url: str = Field(min_length=8,max_length=8192)
+    password: SecretStr | None = Field(default=None,min_length=1,max_length=256)
+
+    @field_validator('password')
+    @classmethod
+    def password_valid(cls,value):return DownloadPasswordPatch.safe_password(value)
+
+class PreviewFile(Strict):
+    id: str
+    name: str
+    size: int | None = None
+    available: bool = True
+
+class PreviewView(Strict):
+    preview_id: str | None = None
+    title: str = ''
+    files: list[PreviewFile] = Field(default_factory=list)
+    single_file: bool = False
+
 class DownloadCreate(Strict):
     url: str = Field(min_length=8, max_length=8192)
     destination_id: str | None = Field(default=None, min_length=1, max_length=128)
     category: str | None = Field(default=None, min_length=1, max_length=60)
+    preview_id: str | None = Field(default=None,pattern=r'^[a-f0-9]{32}$')
+    selected_files: list[str] | None = Field(default=None,min_length=1,max_length=2000)
 
     custom_fields: dict[str, str] = Field(default_factory=dict, max_length=10)
     filename_position: Literal['start','end'] = 'start'
@@ -51,6 +73,10 @@ class DownloadCreate(Strict):
 
     @model_validator(mode='after')
     def destination_selector(self):
+        if (self.preview_id is None) != (self.selected_files is None):
+            raise ValueError('Provide preview_id and selected_files together')
+        if self.selected_files is not None and (len(set(self.selected_files))!=len(self.selected_files) or any(not re.fullmatch(r'[a-f0-9]{64}',key) for key in self.selected_files)):
+            raise ValueError('Invalid or duplicate selected file identities')
         if (self.destination_id is None) == (self.category is None):
             raise ValueError('Provide exactly one of destination_id or category')
         if self.category is not None:

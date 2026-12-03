@@ -144,6 +144,7 @@ class Queue:
             if settings['extract_archives'] and not staging:
                 raise ValueError('Archive extraction requires job-specific staging')
             spec = dict(url=row['url'], destination_path=path, archive=str(archive), cookie=cookie, settings=settings, custom_fields=json.loads(row.get('custom_fields') or '{}'), filename_position=row.get('filename_position') or 'start')
+            spec['selected_files'] = json.loads(row['selected_files']) if row.get('selected_files') else None
             spec['password'] = row.get('download_password')
             spec['finish_available'] = bool(row.get('finish_available'))
             spec['previously_skipped'] = row.get('previously_downloaded', 0)

@@ -131,9 +131,11 @@ def run(spec):
     # than forwarding filenames, URLs or arbitrary remote error messages.
     from collections import Counter
     from gallery_dl.extractor.pixeldrain import PixeldrainExtractor
+    selected=set(spec.get('selected_files') or [])
     unavailable = Counter()
     native_available = PixeldrainExtractor._available
     def available(self, metadata):
+        if selected:return True  # Defer availability to the selected, fully identified entries.
         result = native_available(self, metadata)
         if not result:
             unavailable[str(metadata.get('availability') or 'unavailable')] += 1
@@ -193,11 +195,23 @@ def run(spec):
         except ArchiveError as exc:
             emit(error=str(exc));return 1
     validate_url(spec['url'])
+    selected_seen=set()
+    if selected:emit(total_files=len(selected))
     videos_seen = 0
     filester_count = None
     class AlbumDownloadJob(job.DownloadJob):
         def handle_url(self, url, metadata):
             nonlocal videos_seen, skipped
+            if selected:
+                from app.downloads.selection import file_identity
+                key=file_identity(self.extractor.category,url,metadata)
+                if key not in selected:return
+                if key in selected_seen:return
+                selected_seen.add(key)
+                if metadata.get('availability'):
+                    unavailable[str(metadata['availability'])]+=1
+                    self.status|=1
+                    return
             if settings['max_files'] and files >= settings['max_files']:
                 raise exception.StopExtraction()
             if metadata.get('_ytdl_info_dict') is not None:
@@ -218,12 +232,12 @@ def run(spec):
                 # emits an empty Directory payload, rather than count in metadata.
                 count = self.extractor.kwdict.get('count')
                 if type(count) is int and count > 0 and filester_count is None:
-                    emit(total_files=count)
+                    emit(total_files=len(selected) if selected else count)
             if self.extractor.category == 'pixeldrain':
                 if self.extractor.subcategory == 'album':
                     count = 1 if self.extractor.file_index is not None else metadata.get('album', {}).get('count')
                     if type(count) is int and count > 0:
-                        emit(total_files=count)
+                        emit(total_files=len(selected) if selected else count)
                 elif self.extractor.subcategory == 'file' and metadata.get('availability'):
                     unavailable[str(metadata['availability'])] += 1
             self._magpie_gallery=gallery_name(metadata)
@@ -236,7 +250,7 @@ def run(spec):
             if self.extractor.category == 'bunkr' and self.extractor.subcategory in ('album','media','direct-link'):
                 count = metadata.get('count')
                 if type(count) is int and count > 0:
-                    emit(total_files=count)
+                    emit(total_files=len(selected) if selected else count)
             return super().handle_directory(metadata)
     from app.downloads.routing import route_url
     routing = route_url(spec['url'])
@@ -262,7 +276,7 @@ def run(spec):
             total = None
             emit(message='Album total could not be determined; continuing without an estimate')
         if total:
-            emit(total_files=total)
+            emit(total_files=len(selected) if selected else total)
         emit(phase='downloading', speed=None)
     task.run()
     if task.status:
@@ -282,6 +296,8 @@ def run(spec):
         live_naming.finish_pending()
         if live_naming.last_source:
             emit(current_filename=live_naming.last_source.name)
+    if selected and selected_seen!=selected:
+        emit(error='Some selected files are missing or unavailable. The album may have changed; retained files can be recovered or retried.');return 1
     extracted=set()
     if not task.status:
         try:

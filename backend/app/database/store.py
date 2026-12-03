@@ -33,6 +33,9 @@ class Store:
               speed REAL, current_filename TEXT, file_bytes INTEGER, file_total INTEGER,
               error TEXT, attempts INTEGER NOT NULL DEFAULT 0, cancel_requested INTEGER NOT NULL DEFAULT 0);
             CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, seq);
+            CREATE TABLE IF NOT EXISTS download_previews (
+              id TEXT PRIMARY KEY, owner TEXT NOT NULL, fingerprint TEXT NOT NULL,
+              expires REAL NOT NULL, files TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS sessions (
               token TEXT PRIMARY KEY, csrf TEXT NOT NULL, expires REAL NOT NULL, created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS api_tokens (
@@ -51,6 +54,8 @@ class Store:
             for name in ('extracted_files','extracted_bytes'):
                 if name not in columns:
                     db.execute(f'ALTER TABLE jobs ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0')
+            if 'selected_files' not in columns:
+                db.execute('ALTER TABLE jobs ADD COLUMN selected_files TEXT')
             if 'archive_options' not in columns:
                 db.execute('ALTER TABLE jobs ADD COLUMN archive_options TEXT')
             if 'cleanup_pending' not in columns:

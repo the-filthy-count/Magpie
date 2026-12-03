@@ -1,6 +1,7 @@
+import AlbumPicker, { AlbumPreview } from "./AlbumPicker";
 import HelpTooltip from "./HelpTooltip";
 import DestinationPicker from "./DestinationPicker";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { ArrowDownToLine, ArrowUpRight, Folder, LoaderCircle, ShieldCheck, Link2, Clipboard, Info, KeyRound } from "lucide-react";
 import { api, Destination } from "../services/api";
 export default function DownloadForm({
@@ -20,6 +21,30 @@ export default function DownloadForm({
     [position, setPosition] = useState<"start" | "end">("start"),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  type Submission={url:string;destination_id:string;password?:string;custom_fields?:{tag:string};filename_position?:"start"|"end"};
+  const [pending,setPending]=useState<{body:Submission;preview:AlbumPreview|null;error:string}|null>(null);
+  const [submitting,setSubmitting]=useState(false);
+  const generation=useRef(0);
+  function closePicker(){generation.current++;setPending(null);setBusy(false);}
+  async function enqueue(body:Submission,preview?:AlbumPreview|null,ids?:string[]){
+    setSubmitting(true);setError("");
+    try{
+      await api("/downloads","POST",{...body,...(ids?{preview_id:preview?.preview_id,selected_files:ids}:{})});
+      setUrl("");setTag("");setPassword("");setShowPassword(false);setPending(null);onCreated();
+    }catch(e){const message=(e as Error).message;setPending(current=>current?{...current,error:message}:current);setError(message);}
+    finally{setSubmitting(false);setBusy(false);}
+  }
+  async function listAlbum(body:Submission){
+    const id=++generation.current;
+    setBusy(true);setError("");setPending({body,preview:null,error:""});
+    try{
+      const preview=await api<AlbumPreview>("/downloads/preview","POST",{url:body.url,...(body.password?{password:body.password}:{})});
+      if(generation.current!==id)return;
+      if(preview.single_file){setPending(null);await enqueue(body);}
+      else setPending({body,preview,error:""});
+    }catch(e){if(generation.current===id)setPending({body,preview:null,error:(e as Error).message});}
+    finally{if(generation.current===id)setBusy(false);}
+  }
   useEffect(() => {
     if (!destinations.some((d) => d.id === destination))
       setDestination(
@@ -41,25 +66,7 @@ export default function DownloadForm({
         onSubmit={async (e) => {
           e.preventDefault();
           if (busy) return;
-          setBusy(true);
-          setError("");
-          try {
-            await api("/downloads", "POST", {
-              url,
-              destination_id: destination,
-              ...(password ? { password } : {}),
-              ...(tag.trim() ? { custom_fields: { tag: tag.trim() }, filename_position: position } : {}),
-            });
-            setUrl("");
-            setTag("");
-            setPassword("");
-            setShowPassword(false);
-            onCreated();
-          } catch (e) {
-            setError((e as Error).message);
-          } finally {
-            setBusy(false);
-          }
+          await listAlbum({url,destination_id:destination,...(password?{password}:{}),...(tag.trim()?{custom_fields:{tag:tag.trim()},filename_position:position}:{})});
         }}
       >
         <label className="url-label" htmlFor="download-url">
@@ -132,6 +139,7 @@ export default function DownloadForm({
           </p>
         )}
       </form>
+      {pending&&<AlbumPicker key={pending.preview?.preview_id||"listing"} preview={pending.preview} error={pending.error} busy={submitting} onClose={closePicker} onRetry={()=>listAlbum(pending.body)} onConfirm={ids=>enqueue(pending.body,pending.preview,ids)}/>}
       <div className="panel-note">
         <ShieldCheck size={13} /> Images, galleries, videos & more. Supported by
         gallery-dl. <span>Your files stay on your NAS.</span>

@@ -2230,3 +2230,14 @@ img.avatar { display:block; object-fit:cover; border:0; background:transparent; 
 .download-password-field label { font-size:12px; white-space:nowrap; }
 .download-password-field input { flex:1; min-width:0; max-width:420px; }
 @media(max-width:600px) { .download-password-field { flex-wrap:wrap; } .download-password-field label { flex-basis:100%; } }
+
+.album-dialog { width:min(860px,calc(100vw - 32px)); }
+.album-title { overflow-wrap:anywhere; }
+.album-selection-tools { display:flex; align-items:center; gap:16px; margin:16px 0; flex-wrap:wrap; }
+.album-selection-tools>span { margin-right:auto; }
+.album-files { max-height: min(50dvh,500px); overflow:auto; border-block:1px solid var(--border); margin-bottom:20px; }
+.album-file { margin:0; display:flex; align-items:center; gap:12px; padding:12px 4px; border-bottom:1px solid var(--border); cursor:pointer; }
+.album-file>input { padding:0; width:18px; height:18px; flex:none; margin:0; accent-color:#005f60; }
+.album-file>span { flex:1; min-width:0; overflow-wrap:anywhere; }
+.album-file small { display:block; flex:none; }
+.album-file>svg { flex:none; }

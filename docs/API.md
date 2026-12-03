@@ -251,3 +251,12 @@ REST and SSE expose only `has_password: true/false`. Password values are never r
 `PATCH /api/settings` accepts `extract_archives` (default false), `delete_archives` (default true), `archive_max_bytes` (default 107374182400), `archive_max_files` (default 10000, including directories), and `archive_timeout` (seconds, default 3600). Administrator authentication is required. Settings apply to new jobs; retries retain their original options.
 
 Download responses include `archive_options`, `extracted_files`, `extracted_bytes`, and the `extracting` phase. Live events include extraction counters and phase changes. File and album percentages continue to measure downloaded source files, separately from extraction.
+
+
+### Choose files from an album
+
+`POST /api/downloads/preview` accepts `{ "url": "https://pixeldrain.com/l/ALBUM", "password": "optional link password" }`. Authenticate with an administrator session (including CSRF) or a Bearer API token. Metadata listing does not download media or modify download archives. Single-file links return `single_file: true`. Album responses contain `preview_id`, `title`, and `files` with `id`, `name`, nullable `size` in bytes, and `available`.
+
+Submit the original URL and password to `POST /api/downloads`, along with the usual destination/category and optional tags, plus `preview_id` and a non-empty `selected_files` array containing IDs from that preview. Unavailable files cannot be selected. Preview IDs expire after 15 minutes, belong to the calling session/token, and are consumed when a job is accepted. Retrying a job retains its selection; progress totals refer to the selected files. A changed or missing selected file fails safely rather than downloading an unselected replacement.
+
+Listings are limited to 2,000 entries, 90 seconds and two concurrent listing workers. If a complete listing is unavailable, the UI offers an explicit Download all without selection action. API submissions without preview/selection fields retain the existing whole-link behaviour. No signed media URLs or credentials are returned in previews.
