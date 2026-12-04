@@ -66,6 +66,7 @@ export default function JobCard({
           </span>
           {!!j.extracted_files && <span>{j.extracted_files} extracted · {bytes(j.extracted_bytes||0)}</span>}
           {j.custom_fields?.tag && <span title="Filename tag"><Tags size={12}/>{j.custom_fields.tag} · {j.filename_position==='end'?'suffix':'prefix'}</span>}
+          {j.created_at && <span title="Date and time added (your local time)"><Clock3 size={12}/><time dateTime={j.created_at}>Added {date(j.created_at)}</time></span>}
           {!active(j) && (
             <span className="job-time">{date(j.completed_at)}</span>
           )}
