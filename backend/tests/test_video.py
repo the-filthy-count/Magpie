@@ -227,3 +227,30 @@ def test_live_labels_preserve_merged_video_and_subtitles(tmp_path,media,monkeypa
     subtitles=list(output.glob('*.vtt'));assert len(subtitles)==1
     assert subtitles[0].name.startswith(videos[0].stem+'.')
     assert 'Fixture caption' in subtitles[0].read_text()
+
+
+@pytest.mark.parametrize('playlist_count',[None,1,2])
+@pytest.mark.parametrize('availability',['public','unlisted'])
+def test_real_video_preview_and_selected_playlist_download(tmp_path,media,playlist_count,availability):
+    script=SCRIPT.replace('from app.downloads.worker import run','from app.downloads.worker import run as download_run\nfrom app.downloads.preview import run as preview_run')
+    script=script.replace("            return {'id':'fixture'", "            data={'availability':spec['availability'],'id':'fixture'")
+    result_line="            return data" if playlist_count is None else "            return {'_type':'playlist','id':'album','title':'Playlist','entries':[dict(data,id=str(i),title='Video '+str(i)) for i in range("+str(playlist_count)+")]}"
+    script=script.replace('    original_classes=yt_dlp.extractor.gen_extractor_classes',result_line+'\n    original_classes=yt_dlp.extractor.gen_extractor_classes')
+    script=script.replace('sys.exit(run(spec))',"if spec.pop('mode')=='preview':print(json.dumps(preview_run(spec)))\nelse:sys.exit(download_run(spec))")
+    video,audio,tools=media
+    root=tmp_path/'downloads';root.mkdir();archive=tmp_path/'archive';archive.mkdir()
+    spec=dict(url='https://93.184.216.34/fixturevideo',root=str(root),destination_path=str(root),archive=str(archive),settings={**DEFAULTS,'organisation':'flat'},merge=True,availability=availability,fixtures={'/video.mp4':video.read_bytes().hex(),'/audio.m4a':audio.read_bytes().hex()})
+    def execute(mode,**extra):
+        result=subprocess.run([sys.executable,'-c',script],input=json.dumps({**spec,'mode':mode,**extra})+'\n',capture_output=True,text=True,env={**os.environ,'MAGPIE_FFMPEG_DIR':str(tools)},timeout=40)
+        assert result.returncode==0,result.stdout+result.stderr
+        return [json.loads(line) for line in result.stdout.splitlines()]
+    preview=execute('preview')[0]
+    assert preview['single_file'] is (playlist_count is None)
+    assert len(preview['files'])==(playlist_count or 1)
+    assert all(f['available'] for f in preview['files'])
+    assert not list(root.rglob('*.mp4'))
+    if playlist_count is not None:
+        events=execute('download',selected_files=[preview['files'][-1]['id']])
+        assert any(e.get('files')==1 for e in events)
+        assert any(e.get('total_files')==1 for e in events)
+        assert len(list(root.rglob('*.mp4')))==1

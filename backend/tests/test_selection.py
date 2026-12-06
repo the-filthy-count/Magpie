@@ -133,3 +133,20 @@ def test_listing_process_is_bounded_and_terminated(tmp_path,monkeypatch,code,tim
         with pytest.raises(ValueError,match=message):await preview.preview_files({'url':URL,'root':str(tmp_path)},timeout=timeout)
         assert processes and all(p.returncode is not None for p in processes)
     asyncio.run(check())
+
+
+@pytest.mark.parametrize('value,expected',[(None,True),('public',True),('unlisted',True),('private',False),('needs_auth',False),('premium_only',False),('subscriber_only',False)])
+def test_video_visibility_is_not_a_pixeldrain_error(value,expected):
+    from app.downloads.selection import file_available
+    assert file_available('ytdl',{'availability':value}) is expected
+    assert file_available('video_site',{'availability':value,'_ytdl_info_dict':{}}) is expected
+    assert not file_available('pixeldrain',{'availability':'file_rate_limited_captcha_required'})
+
+
+def test_single_video_preview_returns_no_selection_token(admin,monkeypatch):
+    async def preview(spec):
+        return {'single_file':True,'title':'Video','files':[{'id':FIRST,'name':'Video','available':True}]}
+    monkeypatch.setattr('app.downloads.preview.preview_files',preview)
+    result=admin.post('/api/downloads/preview',json={'url':'https://www.youtube.com/watch?v=abcdefghijk'})
+    assert result.status_code==200 and result.json()['single_file'] and result.json()['preview_id'] is None
+    assert admin.app_ref.state.store.all('SELECT * FROM download_previews')==[]

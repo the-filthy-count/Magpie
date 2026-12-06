@@ -20,3 +20,11 @@ def file_description(metadata):
     if extension and not name.lower().endswith('.'+extension.lower()):name+='.'+extension
     size=metadata.get('size') or metadata.get('filesize')
     return name, size if type(size) is int and size>=0 else None
+
+
+def file_available(category, metadata):
+    """yt-dlp's availability is a visibility label; Pixeldrain's is an error."""
+    value=metadata.get('availability')
+    if category.startswith('ytdl') or metadata.get('_ytdl_info_dict') is not None:
+        return value in (None,'public','unlisted')
+    return not bool(value)

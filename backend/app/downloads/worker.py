@@ -203,12 +203,12 @@ def run(spec):
         def handle_url(self, url, metadata):
             nonlocal videos_seen, skipped
             if selected:
-                from app.downloads.selection import file_identity
+                from app.downloads.selection import file_identity,file_available
                 key=file_identity(self.extractor.category,url,metadata)
                 if key not in selected:return
                 if key in selected_seen:return
                 selected_seen.add(key)
-                if metadata.get('availability'):
+                if not file_available(self.extractor.category,metadata):
                     unavailable[str(metadata['availability'])]+=1
                     self.status|=1
                     return

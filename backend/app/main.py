@@ -359,6 +359,7 @@ def create_app(config_dir=None, roots=None, start_queue=True):
                     result=await preview_files(dict(url=body.url,password=password,cookie=cookie,root=root,settings=effective_settings(store.get('settings'),website)))
                 except ValueError as exc:raise HTTPException(422,str(exc)) from None
         result=PreviewView.model_validate(result)
+        if result.single_file:return result.model_dump()
         if not result.files:raise HTTPException(422,'No files were found in this album')
         ident=uuid.uuid4().hex
         with store.db() as db:

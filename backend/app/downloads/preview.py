@@ -38,7 +38,7 @@ def run(spec):
     from gallery_dl import config,job,extractor
     from app.core.security import guard_network,landlock,validate_url
     from app.downloads.paths import install_path_boundary
-    from app.downloads.selection import file_identity,file_description
+    from app.downloads.selection import file_identity,file_description,file_available
     from app.downloads.options import gallery_name
     root=Path(spec['root']).resolve(strict=True)
     config.clear()
@@ -49,12 +49,19 @@ def run(spec):
     install_path_boundary(root,False,0);guard_network();landlock([root]);validate_url(spec['url'])
     from app.downloads.routing import route_url
     route=route_url(spec['url'])
+    collection=[False]
     if route['engine']=='yt-dlp':
         # The installed yt-dlp adapter extracts metadata, never downloads media.
         from app.downloads.video import install_video_support
         from app.database.store import DEFAULTS
         install_video_support(root,{**DEFAULTS,**prefs},object(),spec.get('password'))
         config.set(('extractor','ytdl'),'module','yt_dlp')
+        from gallery_dl.extractor.ytdl import YoutubeDLExtractor
+        native_entries=YoutubeDLExtractor._process_entries
+        def playlist_entries(self,*args):
+            collection[0]=True
+            return native_entries(self,*args)
+        YoutubeDLExtractor._process_entries=playlist_entries
         url='ytdl:'+spec['url']
     else:url=spec['url']
     from gallery_dl.extractor.filester import FilesterFolderExtractor
@@ -72,7 +79,7 @@ def run(spec):
             if ident in identities:raise ValueError('Album contains ambiguous file identities')
             identities.add(ident)
             name,size=file_description(metadata)
-            available=not bool(metadata.get('availability'))
+            available=file_available(self.extractor.category,metadata)
             files.append(dict(id=ident,name=name,size=size,available=available))
             if len(files)>MAX_FILES:raise ValueError('Album has too many entries for file selection')
         def handle_queue(self,url,metadata):
@@ -88,7 +95,7 @@ def run(spec):
     status=task.run()
     if status or failure[0] or not files or len(files)>MAX_FILES:
         raise ValueError('The engine could not list every file. Check the link/password or download all without selection (maximum 2,000 selectable files)')
-    return {'title':title[0],'files':files}
+    return {'title':title[0],'files':files,'single_file':route['engine']=='yt-dlp' and not collection[0] and len(files)==1 and files[0]['available']}
 
 
 if __name__=='__main__':
