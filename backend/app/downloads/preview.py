@@ -63,7 +63,7 @@ def run(spec):
             return native_entries(self,*args)
         YoutubeDLExtractor._process_entries=playlist_entries
         url='ytdl:'+spec['url']
-    else:url=spec['url']
+    else:url=route.get('extractor_url',spec['url'])
     from gallery_dl.extractor.filester import FilesterFolderExtractor
     FilesterFolderExtractor._download_url=lambda self,slug:''
     from gallery_dl.extractor.pixeldrain import PixeldrainExtractor

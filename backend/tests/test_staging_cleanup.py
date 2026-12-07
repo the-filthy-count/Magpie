@@ -110,7 +110,12 @@ def test_swapped_parent_does_not_redirect_cleanup(tmp_path,monkeypatch):
     assert (outside/'job'/'keep.jpg').read_bytes()==b'published'
 
 
-def test_retention_keeps_cleanup_records_for_staged_files(tmp_path):
+def test_retention_keeps_cleanup_records_for_staged_files(tmp_path,monkeypatch):
+    import time
+    from types import SimpleNamespace
+    import app.downloads.queue as queue_module
+    # Startup maintenance must also run during the host's first hour after boot.
+    monkeypatch.setattr(queue_module,'time',SimpleNamespace(monotonic=lambda:30,time=time.time))
     async def scenario():
         store=Store(tmp_path/'db.sqlite3');stage=tmp_path/'stage'/'retained';stage.mkdir(parents=True)
         (stage/'keep.part').write_bytes(b'partial')

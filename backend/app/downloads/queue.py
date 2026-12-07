@@ -40,7 +40,7 @@ class Queue:
         self.active = {}
         self.stopping = False
         self.task = None
-        self.last_cleanup = 0
+        self.last_cleanup = float('-inf')
         self.scheduler_error = None
         self.scheduler_recoveries = 0
     async def start(self):

@@ -257,7 +257,7 @@ def run(spec):
     engine = routing['engine']
     if engine == 'gallery-dl':
         try:
-            task = AlbumDownloadJob(spec['url'])
+            task = AlbumDownloadJob(routing.get('extractor_url',spec['url']))
         except exception.NoExtractorError:
             engine = 'yt-dlp'
             task = AlbumDownloadJob('ytdl:' + spec['url'])
