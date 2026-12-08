@@ -105,6 +105,7 @@ else:
         return [json.loads(line) for line in result.stdout.splitlines()]
     preview=execute('preview')[0]
     assert len(preview['files'])==3 and not preview['files'][2]['available']
+    assert not preview['single_file']
     assert not list(root.rglob('*.png')) and not (archive/'archive.sqlite3').exists()
     selected=[preview['files'][1]['id']]
     events=execute('download',selected_files=selected)
@@ -118,6 +119,10 @@ else:
     spec['album']={**album,'files':[album['files'][0]]}
     result=subprocess.run([sys.executable,'-c',script],input=json.dumps({**spec,'mode':'download','selected_files':selected})+'\n',capture_output=True,text=True,timeout=20)
     assert result.returncode!=0 and 'selected files are missing' in result.stdout
+    # A one-file album uses the same automatic path as an individual media URL.
+    spec['album']={**album,'file_count':1,'files':[album['files'][1]]}
+    single=execute('preview')[0]
+    assert single['single_file'] and len(single['files'])==1
 
 
 @pytest.mark.parametrize('code,timeout,message',[("import sys,time;sys.stdin.readline();time.sleep(30)",.1,'timed out'),("import sys;sys.stdin.readline();print('x'*10000,flush=True)",5,'size limit')])

@@ -245,7 +245,7 @@ def test_real_video_preview_and_selected_playlist_download(tmp_path,media,playli
         assert result.returncode==0,result.stdout+result.stderr
         return [json.loads(line) for line in result.stdout.splitlines()]
     preview=execute('preview')[0]
-    assert preview['single_file'] is (playlist_count is None)
+    assert preview['single_file'] is (playlist_count in (None,1))
     assert len(preview['files'])==(playlist_count or 1)
     assert all(f['available'] for f in preview['files'])
     assert not list(root.rglob('*.mp4'))

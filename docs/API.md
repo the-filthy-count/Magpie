@@ -255,7 +255,7 @@ Download responses include `archive_options`, `extracted_files`, `extracted_byte
 
 ### Choose files from an album
 
-`POST /api/downloads/preview` accepts `{ "url": "https://pixeldrain.com/l/ALBUM", "password": "optional link password" }`. Authenticate with an administrator session (including CSRF) or a Bearer API token. Metadata listing does not download media or modify download archives. Single-file links return `single_file: true`. Album responses contain `preview_id`, `title`, and `files` with `id`, `name`, nullable `size` in bytes, and `available`.
+`POST /api/downloads/preview` accepts `{ "url": "https://pixeldrain.com/l/ALBUM", "password": "optional link password" }`. Authenticate with an administrator session (including CSRF) or a Bearer API token. Metadata listing does not download media or modify download archives. Single-file links and albums/playlists containing exactly one file return `single_file: true`; the UI queues them automatically without a selection step. Album responses contain `preview_id`, `title`, and `files` with `id`, `name`, nullable `size` in bytes, and `available`.
 
 Submit the original URL and password to `POST /api/downloads`, along with the usual destination/category and optional tags, plus `preview_id` and a non-empty `selected_files` array containing IDs from that preview. Unavailable files cannot be selected. Preview IDs expire after 15 minutes, belong to the calling session/token, and are consumed when a job is accepted. Retrying a job retains its selection; progress totals refer to the selected files. A changed or missing selected file fails safely rather than downloading an unselected replacement.
 

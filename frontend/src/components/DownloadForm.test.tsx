@@ -16,6 +16,7 @@ it.each([['Prefix','start'],['Suffix','end']])('sends a %s tag through the exist
  expect(api).toHaveBeenCalledWith('/downloads','POST',{url:'https://example.com/gallery',destination_id:'pictures',custom_fields:{tag:'Nature'},filename_position:position});
  expect(screen.getByLabelText(/Tag \(optional\)/)).toHaveValue('');
  expect(screen.getByLabelText('What caught your eye?')).toHaveValue('');
+ expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
  expect(screen.getByLabelText('Position')).toHaveValue(position);
 });
 it('keeps an empty tag optional and supports Enter submission',async()=>{
@@ -85,7 +86,8 @@ it('ignores an album response received after cancellation',async()=>{
  let resolve!:(value:unknown)=>void;
  vi.mocked(api).mockImplementationOnce(()=>new Promise(r=>{resolve=r;}));const created=form();
  fireEvent.click(screen.getByRole('button',{name:'Pluck'}));
- await screen.findByRole('dialog',{name:'Choose files to download'});
+ await screen.findByRole('status');
+ expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
  fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
  resolve({single_file:true});
  await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

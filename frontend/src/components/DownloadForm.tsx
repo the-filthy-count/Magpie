@@ -2,7 +2,7 @@ import AlbumPicker, { AlbumPreview } from "./AlbumPicker";
 import HelpTooltip from "./HelpTooltip";
 import DestinationPicker from "./DestinationPicker";
 import { useState, useEffect, useRef } from "react";
-import { ArrowDownToLine, ArrowUpRight, Folder, LoaderCircle, ShieldCheck, Link2, Clipboard, Info, KeyRound } from "lucide-react";
+import { ArrowDownToLine, ArrowUpRight, Folder, LoaderCircle, ShieldCheck, Link2, Clipboard, Info, KeyRound, X } from "lucide-react";
 import { api, Destination } from "../services/api";
 export default function DownloadForm({
   destinations,
@@ -139,7 +139,8 @@ export default function DownloadForm({
           </p>
         )}
       </form>
-      {pending&&<AlbumPicker key={pending.preview?.preview_id||"listing"} preview={pending.preview} error={pending.error} busy={submitting} onClose={closePicker} onRetry={()=>listAlbum(pending.body)} onConfirm={ids=>enqueue(pending.body,pending.preview,ids)}/>}
+      {pending&&!pending.preview&&!pending.error&&<div className="button-row" role="status"><span>Checking files…</span><button type="button" className="icon-button" title="Cancel" aria-label="Cancel" onClick={closePicker}><X size={18}/></button></div>}
+      {pending&&(pending.preview||pending.error)&&<AlbumPicker key={pending.preview?.preview_id||"listing"} preview={pending.preview} error={pending.error} busy={submitting} onClose={closePicker} onRetry={()=>listAlbum(pending.body)} onConfirm={ids=>enqueue(pending.body,pending.preview,ids)}/>}
       <div className="panel-note">
         <ShieldCheck size={13} /> Images, galleries, videos & more. Supported by
         gallery-dl. <span>Your files stay on your NAS.</span>
