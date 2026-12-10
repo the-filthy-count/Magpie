@@ -16,13 +16,15 @@ export default function JobCard({
   const [details, setDetails] = useState(false);
   const [editingTag, setEditingTag] = useState(false);
   const [editingPassword, setEditingPassword] = useState(false);
+  const filtered=j.filtered_files||0;
+  const otherSkipped=Math.max(0,j.skipped-filtered);
   const previous = j.previously_downloaded ?? 0;
   const handled = j.files + j.skipped + previous;
   const measuredFile = j.file_total && j.file_bytes != null
     ? Math.min(100, (j.file_bytes / j.file_total) * 100) : null;
   const singleFile = j.total_files === 1;
   const shared = handled === 1 ? 100 : handled === 0 ? measuredFile : null;
-  const pct = j.phase === "extracting" ? null : j.file_progress_percent !== undefined ? j.file_progress_percent : singleFile ? shared : measuredFile;
+  const pct = (j.phase === "extracting" || j.phase === "inspecting") ? null : j.file_progress_percent !== undefined ? j.file_progress_percent : singleFile ? shared : measuredFile;
   const albumPct = j.album_progress_percent !== undefined ? j.album_progress_percent : singleFile ? shared
     : j.total_files && j.total_files >= handled ? (handled / j.total_files) * 100 : null;
   return (
@@ -45,7 +47,7 @@ export default function JobCard({
             {j.status === "downloading" && (
               <LoaderCircle className="spin" size={11} />
             )}{" "}
-            {j.cleanup_pending ? 'Deletion pending' : j.status === 'partially_complete' || (j.status === 'completed' && j.finish_available) ? 'Partially complete' : j.status === 'downloading' && j.phase === 'counting' ? 'Counting files' : j.status === 'downloading' && j.phase === 'extracting' ? 'Extracting' : j.status === 'downloading' && j.phase === 'processing' ? 'Processing' : j.status === 'downloading' && j.phase === 'publishing' ? 'Publishing' : j.status.charAt(0).toUpperCase() + j.status.slice(1)}
+            {j.cleanup_pending ? 'Deletion pending' : j.status === 'partially_complete' || (j.status === 'completed' && j.finish_available) ? 'Partially complete' : j.status === 'downloading' && j.phase === 'inspecting' ? 'Inspecting video' : j.phase === 'counting' ? 'Counting files' : j.status === 'downloading' && j.phase === 'extracting' ? 'Extracting' : j.status === 'downloading' && j.phase === 'processing' ? 'Processing' : j.status === 'downloading' && j.phase === 'publishing' ? 'Publishing' : j.status.charAt(0).toUpperCase() + j.status.slice(1)}
           </span>
         </div>
         <div className="job-url" title={j.url}>
@@ -58,7 +60,7 @@ export default function JobCard({
           </span>
           <span>
             {active(j) ? j.total_files ? `${j.total_files} ${j.total_files === 1 ? 'file' : 'files'} · ${j.files} completed` : `${j.files} completed` : `${j.files} ${j.files === 1 ? 'file' : 'files'}`}
-            {previous ? ` · ${previous} previously downloaded` : ""}{j.skipped ? ` · ${j.skipped} skipped` : ""}
+            {previous ? ` · ${previous} previously downloaded` : ""}{filtered ? ` · ${filtered} filtered out` : ""}{otherSkipped ? ` · ${otherSkipped} skipped` : ""}
           </span>
           <span>
             {bytes(j.bytes)}
@@ -131,14 +133,14 @@ export default function JobCard({
               )}
             </div>
             <small className="current-file">
-              {(j.phase === "extracting" ? "Extracting archives…" : j.current_filename) || (j.phase === "counting" ? "Counting album files…" : "Finding media…")}
+              {(j.phase === "inspecting" ? "Inspecting video metadata…" : j.phase === "extracting" ? "Extracting archives…" : j.current_filename) || (j.phase === "counting" ? "Counting album files…" : "Finding media…")}
               {pct !== null && <span>Current file · {pct.toFixed(0)}%</span>}
             </small>
             <div className={"progress album-progress " + (albumPct === null ? "indeterminate" : "")}>
               {albumPct !== null ? <progress max={100} value={albumPct} aria-label="Album progress" /> : <div />}
             </div>
             <small className="current-file album-caption">
-              <span>{albumPct !== null ? j.total_files === 1 ? 'Album · 1 file' : `Album · ${handled} of ${j.total_files} files` : `Overall · ${handled} files handled · total unknown`}{previous ? ` · ${previous} previously downloaded` : ""}{j.skipped ? ` · ${j.skipped} skipped` : ""}</span>
+              <span>{albumPct !== null ? j.total_files === 1 ? 'Album · 1 file' : `Album · ${handled} of ${j.total_files} files` : `Overall · ${handled} files handled · total unknown`}{previous ? ` · ${previous} previously downloaded` : ""}{filtered ? ` · ${filtered} filtered out` : ""}{otherSkipped ? ` · ${otherSkipped} skipped` : ""}</span>
               {albumPct !== null && <span>{albumPct.toFixed(0)}%</span>}
             </small>
           </div>

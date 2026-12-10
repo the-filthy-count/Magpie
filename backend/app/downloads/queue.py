@@ -46,7 +46,7 @@ class Queue:
     async def start(self):
         self.store.execute("UPDATE jobs SET status='interrupted', completed_at=?, error='Application restarted during download', speed=NULL WHERE status='downloading'", (now(),))
         if self.store.get('settings').get('resume_interrupted'):
-            self.store.execute("UPDATE jobs SET status='queued',started_at=NULL,completed_at=NULL,error=NULL,files=0,skipped=0,previously_downloaded=0,bytes=0,speed=NULL,current_filename=NULL,file_bytes=NULL,file_total=NULL,total_files=NULL,cancel_requested=0 WHERE status='interrupted' AND cleanup_pending=0")
+            self.store.execute("UPDATE jobs SET status='queued',started_at=NULL,completed_at=NULL,error=NULL,files=0,skipped=0,filtered_files=0,previously_downloaded=0,bytes=0,speed=NULL,current_filename=NULL,file_bytes=NULL,file_total=NULL,total_files=NULL,cancel_requested=0 WHERE status='interrupted' AND cleanup_pending=0")
         self.task = asyncio.create_task(self.schedule())
     async def stop(self):
         self.stopping = True
@@ -140,6 +140,8 @@ class Queue:
             from app.downloads.options import effective_settings
             settings = effective_settings(settings, row['website'], row.get('organisation_override'))
             from app.models.schemas import ArchiveOptions
+            from app.models.schemas import FileFilters
+            settings['file_filters']=FileFilters.model_validate(json.loads(row.get('file_filters') or '{}')).model_dump()
             settings.update(ArchiveOptions.model_validate(json.loads(row.get('archive_options') or '{}')).model_dump())
             if settings['extract_archives'] and not staging:
                 raise ValueError('Archive extraction requires job-specific staging')
@@ -180,7 +182,7 @@ class Queue:
                                 last_progress = clock
                                 if key in ('bytes','file_bytes'):
                                     last_bytes = clock
-                        if event.get('phase') in ('downloading','counting','processing','extracting','publishing'):
+                        if event.get('phase') in ('downloading','counting','processing','extracting','inspecting','publishing'):
                             if event['phase'] != phase:
                                 last_progress = phase_started = clock
                             phase = event['phase']
@@ -197,7 +199,7 @@ class Queue:
                             continue
                         if 'error' in event:
                             error = str(event['error'])[:500]
-                        allowed = {'files','skipped','previously_downloaded','extracted_files','extracted_bytes','bytes','speed','current_filename','file_bytes','file_total','total_files','phase','engine','engine_extractor'}
+                        allowed = {'files','skipped','filtered_files','previously_downloaded','extracted_files','extracted_bytes','bytes','speed','current_filename','file_bytes','file_total','total_files','phase','engine','engine_extractor'}
                         updates = {k: v for k, v in event.items() if k in allowed}
                         if updates:
                             self.store.execute('UPDATE jobs SET ' + ','.join(f'{k}=?' for k in updates) + ' WHERE id=?', (*updates.values(), row['id']))
@@ -221,6 +223,10 @@ class Queue:
                         self.store.execute('UPDATE jobs SET speed=NULL WHERE id=? AND speed IS NOT NULL', (row['id'],))
                     if stall_timeout > 0 and phase == 'downloading' and idle >= stall_timeout:
                         error = 'Download stalled without progress; completed files and partial transfers are retained. Retry to resume.'
+                        await terminate(process)
+                        break
+                    if phase == 'inspecting' and time.monotonic()-phase_started>45:
+                        error='Video inspection exceeded its time limit; retry to resume'
                         await terminate(process)
                         break
                     if phase == 'extracting' and time.monotonic() - phase_started > settings['archive_timeout']:

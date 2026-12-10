@@ -36,10 +36,11 @@ export type Job = {
   destination_path: string;
   status: string;
   files: number;
+  filtered_files?: number;
   total_files?: number | null;
   engine?: 'gallery-dl' | 'yt-dlp' | null;
   engine_extractor?: string | null;
-  phase?: 'downloading' | 'counting' | 'processing' | 'extracting' | 'publishing' | 'incomplete';
+  phase?: 'downloading' | 'counting' | 'processing' | 'extracting' | 'inspecting' | 'publishing' | 'incomplete';
   finish_available?: boolean;
   has_password?: boolean;
   cleanup_pending?: boolean;

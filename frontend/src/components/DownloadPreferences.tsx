@@ -1,3 +1,4 @@
+import FileFilters, { defaultFilters } from "./FileFilters";
 import { useState } from "react";
 import { Info, Plus, Trash2 } from "lucide-react";
 import PathPicker from "./PathPicker";
@@ -25,11 +26,12 @@ export default function DownloadPreferences({draft,update}:{draft:any;update:(ke
         <label>Extraction time limit (minutes)<input type="number" min={1} max={1440} value={(draft.archive_timeout??3600)/60} onChange={e=>update('archive_timeout',Math.round(Number(e.target.value)*60))}/></label>
       </>}
     </div>
+    <FileFilters value={{...defaultFilters,...draft.file_filters}} onChange={value=>update("file_filters",value)}/>
     <div className="preference-heading"><h3>Media and video</h3><HelpTooltip label="Video and file filtering information" icon={<Info size={18}/>}>
       Quality, format and subtitle preferences apply to yt-dlp video downloads. MP4 is preferred when offered, without transcoding. Filters use extractor metadata; unknown extensions are excluded when filtering. Gallery title prefixes fall back to native filenames when no gallery title exists.
     </HelpTooltip></div>
     <div className="form-grid">
-      {field('video_quality','Maximum video quality',[['best','Best available'],['1080','1080p'],['720','720p'],['480','480p']])}
+      {field('video_quality','Maximum video quality',[['best','Best available'],['4320','8K'],['2160','4K'],['1440','1440p'],['1080','1080p'],['720','720p'],['480','480p']])}
       {field('video_format','Preferred video format',[['best','Best available'],['mp4','Prefer MP4']])}
       {field('playlist','Video playlists',[['all','Entire playlist'],['single','First / single video only']])}
       {field('media_filter','Files to download',[['all','All supported media'],['images','Images only'],['videos','Videos only'],['extensions','Selected extensions']])}

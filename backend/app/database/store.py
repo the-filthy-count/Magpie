@@ -4,7 +4,9 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-DEFAULTS = dict(concurrency=2, retries=3, timeout=30, rate_limit=0, theme='dark',
+DEFAULT_FILTERS=dict(enabled=False,min_size=0,max_size=0,min_duration=0,max_duration=0,qualities=[],orientations=[],include_unknown=True,probe_metadata=True,verify_after_download=False)
+
+DEFAULTS = dict(file_filters=DEFAULT_FILTERS,concurrency=2, retries=3, timeout=30, rate_limit=0, theme='dark',
                 retention_days=90, organisation='organised', filename='', directory=[], advanced={}, video_quality='best', video_format='best', playlist='all',
                 media_filter='all', extensions=[], max_files=0, max_file_size=0, subtitles='off',
                 subtitle_languages=['en'], schedule_enabled=False, schedule_start='00:00', schedule_end='00:00',
@@ -54,6 +56,10 @@ class Store:
             for name in ('extracted_files','extracted_bytes'):
                 if name not in columns:
                     db.execute(f'ALTER TABLE jobs ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0')
+            if 'file_filters' not in columns:
+                db.execute('ALTER TABLE jobs ADD COLUMN file_filters TEXT')
+            if 'filtered_files' not in columns:
+                db.execute('ALTER TABLE jobs ADD COLUMN filtered_files INTEGER NOT NULL DEFAULT 0')
             if 'selected_files' not in columns:
                 db.execute('ALTER TABLE jobs ADD COLUMN selected_files TEXT')
             if 'archive_options' not in columns:

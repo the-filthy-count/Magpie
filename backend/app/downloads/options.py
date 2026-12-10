@@ -64,6 +64,22 @@ def video_options(settings):
     best=f'bestvideo*{bound}+bestaudio/best{bound}'
     if settings.get('video_format')=='mp4':
         best=f'bestvideo*[ext=mp4]{bound}+bestaudio[ext=m4a]/best[ext=mp4]{bound}/'+best
+    filters=settings.get('file_filters') or {}
+    if filters.get('enabled') and filters.get('qualities'):
+        buckets={'sd':(0,720),'720p':(720,1080),'1080p':(1080,1440),'1440p':(1440,2160),'4k':(2160,4320),'8k':(4320,None)}
+        preferred=[]
+        for quality in sorted((q for q in filters['qualities'] if q in buckets),key=lambda q:buckets[q][0],reverse=True):
+            low,high=buckets[quality]
+            minimum=f'[width>={low}][height>={low}]' if low else ''
+            # min(width,height) < upper: either dimension can be the short edge.
+            ranges=[minimum] if high is None else [minimum+f'[height<{high}]',minimum+f'[width<{high}]']
+            for limits in ranges:
+                limits=bound+limits
+                if settings.get('video_format')=='mp4':preferred.append(f'bestvideo*[ext=mp4]{limits}+bestaudio[ext=m4a]/best[ext=mp4]{limits}')
+                preferred.append(f'bestvideo*{limits}+bestaudio/best{limits}')
+        # If no requested bucket exists, let the worker report a filtered item
+        # from metadata instead of failing extraction or transferring a fallback.
+        best='/'.join([*preferred,best])
     subs=settings.get('subtitles','off')
     return dict(format=best, noplaylist=settings.get('playlist','all')=='single',
                 max_filesize=settings.get('max_file_size') or None,

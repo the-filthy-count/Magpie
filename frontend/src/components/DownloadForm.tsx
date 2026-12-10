@@ -1,3 +1,4 @@
+import FileFilters, { defaultFilters, FilterOptions } from "./FileFilters";
 import AlbumPicker, { AlbumPreview } from "./AlbumPicker";
 import HelpTooltip from "./HelpTooltip";
 import DestinationPicker from "./DestinationPicker";
@@ -6,10 +7,12 @@ import { ArrowDownToLine, ArrowUpRight, Folder, LoaderCircle, ShieldCheck, Link2
 import { api, Destination } from "../services/api";
 export default function DownloadForm({
   destinations,
+  filterDefaults,
   onCreated,
   onManage,
 }: {
   destinations: Destination[];
+  filterDefaults?: FilterOptions;
   onCreated: () => void;
   onManage: () => void;
 }) {
@@ -21,7 +24,10 @@ export default function DownloadForm({
     [position, setPosition] = useState<"start" | "end">("start"),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  type Submission={url:string;destination_id:string;password?:string;custom_fields?:{tag:string};filename_position?:"start"|"end"};
+  const [filters,setFilters]=useState<FilterOptions>(()=>({...defaultFilters,...filterDefaults}));
+  const [filtersChanged,setFiltersChanged]=useState(false);
+  useEffect(()=>{if(!filtersChanged)setFilters({...defaultFilters,...filterDefaults});},[filterDefaults,filtersChanged]);
+  type Submission={file_filters?:FilterOptions;url:string;destination_id:string;password?:string;custom_fields?:{tag:string};filename_position?:"start"|"end"};
   const [pending,setPending]=useState<{body:Submission;preview:AlbumPreview|null;error:string}|null>(null);
   const [submitting,setSubmitting]=useState(false);
   const generation=useRef(0);
@@ -38,7 +44,7 @@ export default function DownloadForm({
     const id=++generation.current;
     setBusy(true);setError("");setPending({body,preview:null,error:""});
     try{
-      const preview=await api<AlbumPreview>("/downloads/preview","POST",{url:body.url,...(body.password?{password:body.password}:{})});
+      const preview=await api<AlbumPreview>("/downloads/preview","POST",{url:body.url,...(body.password?{password:body.password}:{}),...(body.file_filters?{file_filters:body.file_filters}:{})});
       if(generation.current!==id)return;
       if(preview.single_file){setPending(null);await enqueue(body);}
       else setPending({body,preview,error:""});
@@ -66,7 +72,7 @@ export default function DownloadForm({
         onSubmit={async (e) => {
           e.preventDefault();
           if (busy) return;
-          await listAlbum({url,destination_id:destination,...(password?{password}:{}),...(tag.trim()?{custom_fields:{tag:tag.trim()},filename_position:position}:{})});
+          await listAlbum({url,destination_id:destination,...(filterDefaults||filtersChanged?{file_filters:filters}:{}),...(password?{password}:{}),...(tag.trim()?{custom_fields:{tag:tag.trim()},filename_position:position}:{})});
         }}
       >
         <label className="url-label" htmlFor="download-url">
@@ -133,6 +139,7 @@ export default function DownloadForm({
             Pluck
           </button>
         </div>
+        <FileFilters value={filters} disabled={busy} onChange={value=>{setFilters(value);setFiltersChanged(true);}}/>
         {error && (
           <p className="form-error" role="alert">
             {error}

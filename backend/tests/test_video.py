@@ -254,3 +254,13 @@ def test_real_video_preview_and_selected_playlist_download(tmp_path,media,playli
         assert any(e.get('files')==1 for e in events)
         assert any(e.get('total_files')==1 for e in events)
         assert len(list(root.rglob('*.mp4')))==1
+
+
+def test_quality_checkboxes_choose_matching_ytdlp_version(tmp_path,media,monkeypatch):
+    script=SCRIPT.replace("merge=spec.pop('merge',False)","merge=spec.pop('merge',False)\nfixtures['/low.mp4']=fixtures['/video.mp4']")
+    script=script.replace("'width':16,'height':16},", "'width':3840,'height':2160},{'format_id':'low','url':'https://93.184.216.34/low.mp4','ext':'mp4','vcodec':'mp4v','acodec':'none','width':1280,'height':720},")
+    monkeypatch.setitem(globals(),'SCRIPT',script)
+    root,events=execute(tmp_path,media,merge=True,settings={'file_filters':{'enabled':True,'qualities':['720p','1080p'],'include_unknown':False}})
+    assert any(e.get('files')==1 for e in events)
+    assert not any(e.get('filtered_files') for e in events)
+    assert len(list(root.rglob('*.mp4')))==1

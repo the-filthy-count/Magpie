@@ -2243,3 +2243,11 @@ img.avatar { display:block; object-fit:cover; border:0; background:transparent; 
 .album-dialog label.album-file small { display:inline; white-space:nowrap; }
 .album-dialog label.album-file>span small { margin-left:8px; }
 .album-dialog label.album-file>svg { display:block; }
+
+.file-filter-options { border:1px solid var(--border); border-radius:5px; padding:16px; margin:20px 0 0; min-width:0; }
+.file-filter-options legend { padding:0 8px; font-weight:600; }
+.file-filter-options .filter-group,.filter-heading { display:flex; flex-wrap:wrap; align-items:center; gap:12px 20px; margin-bottom:12px; }
+.file-filter-options .filter-group>span { font-weight:600; min-width:82px; }
+.file-filter-options label.filter-check { display:inline-flex; flex-direction:row; align-items:center; gap:8px; margin:0; white-space:nowrap; }
+.file-filter-options label.filter-check input { width:18px; height:18px; padding:0; margin:0; accent-color:#005f60; }
+.file-filter-options .filter-group:last-child { margin-top:16px; margin-bottom:0; }

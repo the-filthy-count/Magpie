@@ -214,6 +214,7 @@ export default function App() {
             <>
               <DownloadForm
                 destinations={destinations}
+                filterDefaults={settings?.file_filters}
                 onCreated={() => {
                   reload();
                   notify("Added to the queue. Magpie is on it.");

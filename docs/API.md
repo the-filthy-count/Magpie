@@ -260,3 +260,35 @@ Download responses include `archive_options`, `extracted_files`, `extracted_byte
 Submit the original URL and password to `POST /api/downloads`, along with the usual destination/category and optional tags, plus `preview_id` and a non-empty `selected_files` array containing IDs from that preview. Unavailable files cannot be selected. Preview IDs expire after 15 minutes, belong to the calling session/token, and are consumed when a job is accepted. Retrying a job retains its selection; progress totals refer to the selected files. A changed or missing selected file fails safely rather than downloading an unselected replacement.
 
 Listings are limited to 2,000 entries, 90 seconds and two concurrent listing workers. If a complete listing is unavailable, the UI offers an explicit Download all without selection action. API submissions without preview/selection fields retain the existing whole-link behaviour. No signed media URLs or credentials are returned in previews.
+
+
+### File filters and metadata inspection
+
+Settings include a `file_filters` object. Both `POST /api/downloads/preview` and `POST /api/downloads` accept an optional object of the same shape to override defaults:
+
+```json
+{
+  "file_filters": {
+    "enabled": true,
+    "min_size": 0,
+    "max_size": 5368709120,
+    "min_duration": 300,
+    "max_duration": 0,
+    "qualities": ["1080p", "1440p", "4k"],
+    "orientations": ["landscape"],
+    "probe_metadata": true,
+    "verify_after_download": false,
+    "include_unknown": true
+  }
+}
+```
+
+Sizes are bytes; durations are seconds; zero limits and empty checkbox lists mean no restriction. Quality buckets use the shorter displayed edge: SD below 720; 720p below 1080; 1080p below 1440; 1440p below 2160; 4K below 4320; 8K at or above 4320. Rotation and sample aspect ratio are respected when inspecting files. For yt-dlp, quality checkboxes prefer the highest matching available version within the existing maximum video quality setting (including 1440p, 4K and 8K). Other predicates test that selected version. If no selected quality is available, the worker filters the item without transferring an unwanted fallback.
+
+Filters are snapshotted when queued and retained for retries. Send the same filter options in preview and creation requests; changed policies invalidate selections. Preview entries include nullable width, height, duration, orientation, quality, and `filter_match`. False means excluded; null means inspection is pending. Preview probing is limited to four files and eight seconds; pending files remain selectable and are inspected individually by the worker.
+
+Each remote probe reads at most 2 MiB with a 30-second deadline. HTTP byte ranges fetch container headers/movie metadata; bundled ffprobe reads local data only and has no network access. Unsupported formats, hosts without usable byte ranges and probes exceeding limits remain unknown. `include_unknown` controls the final decision for missing values. Values are measured, not guessed from names or download-size estimates.
+
+Enabled filters force job staging even when immediate-save is configured. Size bounds are always rechecked against completed temporary files. Optional `verify_after_download` also checks video measurements after transfer. Completed temporary files are inspected before native finalisation, publication and archive insertion. Rejected files are removed and counted in `filtered_files` and `skipped`, not `files` or `previously_downloaded`. Download history and live events expose `filtered_files` and the `inspecting` phase.
+
+Size predicates apply to all downloaded files. Duration, orientation and quality apply to video files. These filters operate on source downloads before optional archive extraction; they do not inspect videos inside archives. Existing hard file-size limits continue to apply independently. No filters are enabled by default.

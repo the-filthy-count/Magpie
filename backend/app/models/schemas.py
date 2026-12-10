@@ -22,7 +22,27 @@ class DownloadPasswordPatch(Strict):
             raise ValueError('Download passwords cannot contain NUL or line breaks')
         return value
 
+class FileFilters(Strict):
+    model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
+    enabled: bool = False
+    min_size: int = Field(default=0,ge=0,le=1000000000000)
+    max_size: int = Field(default=0,ge=0,le=1000000000000)
+    min_duration: float = Field(default=0,ge=0,le=31536000)
+    max_duration: float = Field(default=0,ge=0,le=31536000)
+    qualities: list[Literal['sd','720p','1080p','1440p','4k','8k']] = Field(default_factory=list,max_length=6)
+    orientations: list[Literal['landscape','portrait','square']] = Field(default_factory=list,max_length=3)
+    include_unknown: bool = True
+    probe_metadata: bool = True
+    verify_after_download: bool = False
+
+    @model_validator(mode='after')
+    def ranges(self):
+        if self.max_size and self.min_size>self.max_size or self.max_duration and self.min_duration>self.max_duration:
+            raise ValueError('Minimum filter values must not exceed their maximum')
+        return self
+
 class DownloadPreview(Strict):
+    file_filters: FileFilters | None = None
     url: str = Field(min_length=8,max_length=8192)
     password: SecretStr | None = Field(default=None,min_length=1,max_length=256)
 
@@ -35,6 +55,12 @@ class PreviewFile(Strict):
     name: str
     size: int | None = None
     available: bool = True
+    width: int | None = None
+    height: int | None = None
+    duration: float | None = None
+    orientation: str | None = None
+    quality: str | None = None
+    filter_match: bool | None = None
 
 class PreviewView(Strict):
     preview_id: str | None = None
@@ -43,6 +69,7 @@ class PreviewView(Strict):
     single_file: bool = False
 
 class DownloadCreate(Strict):
+    file_filters: FileFilters | None = None
     url: str = Field(min_length=8, max_length=8192)
     destination_id: str | None = Field(default=None, min_length=1, max_length=128)
     category: str | None = Field(default=None, min_length=1, max_length=60)
@@ -145,6 +172,7 @@ class ArchiveOptions(Strict):
     archive_timeout: int = Field(default=3600, ge=60, le=86400)
 
 class Settings(ArchiveOptions):
+    file_filters: FileFilters = Field(default_factory=FileFilters)
     concurrency: int = Field(default=2, ge=1, le=5)
     retries: int = Field(default=3, ge=0, le=20)
     timeout: int = Field(default=30, ge=5, le=300)
@@ -155,7 +183,7 @@ class Settings(ArchiveOptions):
     filename: str = ''
     directory: list[str] = Field(default_factory=list, max_length=8)
     advanced: dict = Field(default_factory=dict)
-    video_quality: Literal['best','1080','720','480'] = 'best'
+    video_quality: Literal['best','4320','2160','1440','1080','720','480'] = 'best'
     video_format: Literal['best','mp4'] = 'best'
     playlist: Literal['all','single'] = 'all'
     media_filter: Literal['all','images','videos','extensions'] = 'all'
@@ -243,9 +271,16 @@ class JobView(BaseModel):
     attempts: int
     custom_fields: dict[str,str] = Field(default_factory=dict)
     filename_position: Literal['start','end'] = 'start'
-    phase: Literal['downloading','counting','processing','extracting','publishing','incomplete'] = 'downloading'
+    phase: Literal['downloading','counting','processing','extracting','inspecting','publishing','incomplete'] = 'downloading'
     extracted_files: int = 0
     extracted_bytes: int = 0
+    filtered_files: int = 0
+    file_filters: FileFilters = Field(default_factory=FileFilters)
+
+    @field_validator('file_filters',mode='before')
+    @classmethod
+    def filters_json(cls,value):return json.loads(value) if isinstance(value,str) else value or {}
+
     archive_options: ArchiveOptions = Field(default_factory=ArchiveOptions)
 
     @field_validator('archive_options',mode='before')

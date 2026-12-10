@@ -61,6 +61,12 @@ def run(spec):
     FilesterFolderExtractor._download_url=lambda self,slug:''
     from gallery_dl.extractor.pixeldrain import PixeldrainExtractor
     PixeldrainExtractor._available=lambda self,file:True
+    from app.downloads.filters import Inspector,evaluate
+    from app.downloads.probe import measurements,describe
+    import time
+    filters=prefs.get('file_filters') or {}
+    inspector=Inspector(root) if filters.get('enabled') else None
+    probe_until=time.monotonic()+8
     files=[];identities=set();visited=set();title=[''];failure=[False]
     class Listing(job.Job):
         def handle_directory(self,metadata):
@@ -73,7 +79,11 @@ def run(spec):
             identities.add(ident)
             name,size=file_description(metadata)
             available=file_available(self.extractor.category,metadata)
-            files.append(dict(id=ident,name=name,size=size,available=available))
+            info=describe(measurements(metadata))
+            if inspector and len(files)<4 and time.monotonic()<probe_until:
+                info=inspector.inspect(ident,url,metadata,self.extractor.session,filters,timeout=max(.1,probe_until-time.monotonic()))
+            match=evaluate(filters,metadata,info,defer_unknown=True)
+            files.append(dict(id=ident,name=name,size=info.get('size') if info.get('size') is not None else size,available=available,width=info.get('width'),height=info.get('height'),duration=info.get('duration'),orientation=info.get('orientation'),quality=info.get('quality'),filter_match=match))
             if len(files)>MAX_FILES:raise ValueError('Album has too many entries for file selection')
         def handle_queue(self,url,metadata):
             if len(self.parents)>=8 or len(visited)>=200:raise ValueError('Album recursion limit reached')

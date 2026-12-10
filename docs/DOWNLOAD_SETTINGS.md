@@ -143,3 +143,12 @@ These settings are captured when a job is created and retained for retries. They
 Defaults limit extraction to 100 GiB, 10,000 entries (files and folders), and 60 minutes per job. These limits are configurable. Unsafe paths, links, special files, incomplete volumes and corrupt data are rejected. Extraction requires additional disk space alongside the downloaded archives.
 
 Download file/album progress continues to describe the source download. The `extracting` phase and `extracted_files` / `extracted_bytes` counters describe extraction separately; Magpie does not invent an extraction percentage.
+
+
+## File filters
+
+Configure defaults under Settings → More download options → File filters. The download form offers the same checkboxes and ranges for per-job overrides. Choose orientations and quality buckets, plus optional minimum/maximum file size and duration. Empty checkbox groups and zero bounds mean any/unlimited. Filters are off by default and new jobs capture their own settings for retries.
+
+Magpie uses native metadata when available and bounded partial reads to inspect missing video dimensions and duration. Preview inspection is deliberately limited; unknown entries may be checked when the background job reaches them. The Include files with unknown metadata checkbox controls unresolved values. Enabled filters always use job-specific In Progress storage, and size limits are rechecked against actual completed temporary files. Check completed downloads before publishing enables a full-file video inspection fallback; excluded files are deleted before publication and are never archived as successful downloads.
+
+Quality means the shorter displayed edge, including portrait videos. For YouTube/yt-dlp, quality checkboxes prefer the best matching available version within Maximum video quality. Size, duration and orientation then filter that selected version. Filtered counters remain separate from previous downloads and other skips. API details and limits are in [API documentation](API.md#file-filters-and-metadata-inspection).

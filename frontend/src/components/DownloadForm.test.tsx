@@ -93,3 +93,12 @@ it('ignores an album response received after cancellation',async()=>{
  await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
  expect(created).not.toHaveBeenCalled();expect(api).toHaveBeenCalledTimes(1);
 });
+it('sends per-download filter checkboxes to both preview and queue',async()=>{
+ vi.mocked(api).mockResolvedValue({single_file:true});const created=form();
+ fireEvent.click(screen.getByLabelText('Filter files'));
+ fireEvent.click(screen.getByLabelText('Landscape'));
+ fireEvent.click(screen.getByRole('button',{name:'Pluck'}));
+ await waitFor(()=>expect(created).toHaveBeenCalledOnce());
+ expect(api).toHaveBeenCalledWith('/downloads/preview','POST',expect.objectContaining({file_filters:expect.objectContaining({enabled:true,orientations:['landscape']})}));
+ expect(api).toHaveBeenLastCalledWith('/downloads','POST',expect.objectContaining({file_filters:expect.objectContaining({enabled:true,orientations:['landscape']})}));
+});

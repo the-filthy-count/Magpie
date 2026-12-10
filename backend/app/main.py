@@ -31,7 +31,7 @@ from app.database.store import Store
 from app.downloads.queue import Queue, now
 from app.models.schemas import (Credentials, Login, PasswordChange, DownloadCreate,
                                DestinationCreate, DestinationPatch, Settings, JobView, DestinationView,
-                               ApiTokenCreate, ApiTokenView, ApiTokenIssued, NetworkView, DownloadNamingPatch, DownloadPasswordPatch, ArchiveOptions, DownloadPreview, PreviewView)
+                               ApiTokenCreate, ApiTokenView, ApiTokenIssued, NetworkView, DownloadNamingPatch, DownloadPasswordPatch, ArchiveOptions, DownloadPreview, PreviewView, FileFilters)
 
 VERSION = '1.0.0'
 TERMINAL = ('partially_complete', 'completed', 'failed', 'cancelled', 'interrupted')
@@ -331,8 +331,8 @@ def create_app(config_dir=None, roots=None, start_queue=True):
         if not row:
             raise HTTPException(404, 'Download not found')
         return row
-    def preview_fingerprint(url,password):
-        return hashlib.sha256(json.dumps([url,password]).encode()).hexdigest()
+    def preview_fingerprint(url,password,filters):
+        return hashlib.sha256(json.dumps([url,password,filters],sort_keys=True).encode()).hexdigest()
 
     @app.post('/api/downloads/preview',response_model=PreviewView)
     async def download_preview(body: DownloadPreview,session=Depends(auth)):
@@ -352,11 +352,12 @@ def create_app(config_dir=None, roots=None, start_queue=True):
         cookies=store.all('SELECT * FROM cookies')
         cookie=next((str(directory/'cookies'/(c['id']+'.txt')) for c in cookies if website==c['website'] or website.endswith('.'+c['website'])),None)
         password=body.password.get_secret_value() if body.password is not None else None
+        filters=(body.file_filters or FileFilters.model_validate(store.get('settings')['file_filters'])).model_dump()
         from app.downloads.options import effective_settings
         async with preview_slots:
             with tempfile.TemporaryDirectory(prefix='magpie-preview-') as root:
                 try:
-                    result=await preview_files(dict(url=body.url,password=password,cookie=cookie,root=root,settings=effective_settings(store.get('settings'),website)))
+                    result=await preview_files(dict(url=body.url,password=password,cookie=cookie,root=root,settings={**effective_settings(store.get('settings'),website),'file_filters':filters}))
                 except ValueError as exc:raise HTTPException(422,str(exc)) from None
         result=PreviewView.model_validate(result)
         if result.single_file:return result.model_dump()
@@ -367,7 +368,7 @@ def create_app(config_dir=None, roots=None, start_queue=True):
             db.execute('DELETE FROM download_previews WHERE id IN (SELECT id FROM download_previews WHERE owner=? ORDER BY expires DESC LIMIT -1 OFFSET 9)',(owner,))
             if db.execute('SELECT COUNT(*) FROM download_previews').fetchone()[0]>=200:
                 raise HTTPException(429,'Too many pending album selections; try again later')
-            db.execute('INSERT INTO download_previews VALUES (?,?,?,?,?)',(ident,owner,preview_fingerprint(body.url,password),time.time()+900,json.dumps([f.model_dump() for f in result.files])))
+            db.execute('INSERT INTO download_previews VALUES (?,?,?,?,?)',(ident,owner,preview_fingerprint(body.url,password,filters),time.time()+900,json.dumps([f.model_dump() for f in result.files])))
         return {**result.model_dump(),'preview_id':ident}
 
     @app.post('/api/downloads', response_model=JobView, status_code=201, dependencies=[Depends(auth)])
@@ -378,13 +379,14 @@ def create_app(config_dir=None, roots=None, start_queue=True):
         ident = uuid.uuid4().hex
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
+            filters=(body.file_filters or FileFilters.model_validate(store.get('settings')['file_filters'])).model_dump()
             selected=None
             if body.preview_id:
                 listing=db.execute('SELECT * FROM download_previews WHERE id=? AND owner=? AND expires>?',(body.preview_id,session['token'],time.time())).fetchone()
                 password=body.password.get_secret_value() if body.password is not None else None
-                if not listing or not secrets.compare_digest(listing['fingerprint'],preview_fingerprint(body.url,password)):
+                if not listing or not secrets.compare_digest(listing['fingerprint'],preview_fingerprint(body.url,password,filters)):
                     raise HTTPException(409,'Album selection expired or the link/password changed; list the album again')
-                available={f['id'] for f in json.loads(listing['files']) if f['available']}
+                available={f['id'] for f in json.loads(listing['files']) if f['available'] and f.get('filter_match') is not False}
                 if not set(body.selected_files).issubset(available):
                     raise HTTPException(422,'Selection contains unavailable or unknown files')
                 selected=json.dumps(body.selected_files)
@@ -409,9 +411,9 @@ def create_app(config_dir=None, roots=None, start_queue=True):
             from app.downloads.staging import staging_location
             prefs = store.get('settings')
             archive_options = ArchiveOptions.model_validate({k:prefs[k] for k in ArchiveOptions.model_fields}).model_dump()
-            staging = staging_location(dest['path'], ident, prefs, config['roots']) if prefs['publish_when_complete'] or archive_options['extract_archives'] else ''
-            db.execute('INSERT INTO jobs (id,url,website,destination_id,destination_name,destination_path,created_at,organisation_override,archive_id,custom_fields,filename_position,staging_path,engine,engine_extractor,total_files,download_password,archive_options,selected_files) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                       (ident, body.url, urlsplit(body.url).hostname.lower(), dest['id'], dest['name'], dest['path'], now(), dest['organisation'], dict(row).get('archive_id') or dest['id'], json.dumps(body.custom_fields), body.filename_position, staging, routing['engine'], routing['engine_extractor'], len(body.selected_files) if body.selected_files else routing.get('total_files'), body.password.get_secret_value() if body.password is not None else None, json.dumps(archive_options), selected))
+            staging = staging_location(dest['path'], ident, prefs, config['roots']) if prefs['publish_when_complete'] or archive_options['extract_archives'] or filters['enabled'] else ''
+            db.execute('INSERT INTO jobs (id,url,website,destination_id,destination_name,destination_path,created_at,organisation_override,archive_id,custom_fields,filename_position,staging_path,engine,engine_extractor,total_files,download_password,archive_options,selected_files,file_filters) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                       (ident, body.url, urlsplit(body.url).hostname.lower(), dest['id'], dest['name'], dest['path'], now(), dest['organisation'], dict(row).get('archive_id') or dest['id'], json.dumps(body.custom_fields), body.filename_position, staging, routing['engine'], routing['engine_extractor'], len(body.selected_files) if body.selected_files else routing.get('total_files'), body.password.get_secret_value() if body.password is not None else None, json.dumps(archive_options), selected, json.dumps(filters)))
         return get_job(ident)
     @app.get('/api/downloads', response_model=list[JobView], dependencies=[Depends(auth)])
     def downloads(status: str = '', website: str = '', destination_id: str = '', q: str = '', since: str = '', until: str = '', limit: int = 200, offset: int = 0):
@@ -529,7 +531,7 @@ def create_app(config_dir=None, roots=None, start_queue=True):
         # URL DNS and original filesystem snapshot are revalidated at retry and execution.
         validate_url(row['url'])
         destination_path(row['destination_path'], config['roots'])
-        changed = store.execute("UPDATE jobs SET status='queued',finish_available=0,created_at=?,started_at=NULL,completed_at=NULL,error=NULL,files=0,skipped=0,previously_downloaded=0,bytes=0,speed=NULL,current_filename=NULL,file_bytes=NULL,file_total=NULL,total_files=NULL,cancel_requested=0,seq=(SELECT COALESCE(MAX(seq),0)+1 FROM jobs) WHERE id=? AND status IN ('failed','cancelled','interrupted') AND cleanup_pending=0", (now(),ident))
+        changed = store.execute("UPDATE jobs SET status='queued',finish_available=0,created_at=?,started_at=NULL,completed_at=NULL,error=NULL,files=0,skipped=0,filtered_files=0,previously_downloaded=0,bytes=0,speed=NULL,current_filename=NULL,file_bytes=NULL,file_total=NULL,total_files=NULL,cancel_requested=0,seq=(SELECT COALESCE(MAX(seq),0)+1 FROM jobs) WHERE id=? AND status IN ('failed','cancelled','interrupted') AND cleanup_pending=0", (now(),ident))
         if not changed:
             raise HTTPException(409, 'Only failed, cancelled or interrupted jobs may be retried')
         return get_job(ident)
@@ -652,7 +654,7 @@ def create_app(config_dir=None, roots=None, start_queue=True):
                 if not valid:
                     yield 'event: expired\ndata: {}\n\n'
                     break
-                current = {'downloads': store.all('SELECT id,status,phase,engine,engine_extractor,files,skipped,previously_downloaded,finish_available,cleanup_pending,extracted_files,extracted_bytes,(download_password IS NOT NULL) AS has_password,total_files,bytes,speed,current_filename,file_bytes,file_total,error,custom_fields,filename_position FROM jobs ORDER BY seq DESC LIMIT 200')}
+                current = {'downloads': store.all('SELECT id,status,phase,engine,engine_extractor,files,skipped,filtered_files,previously_downloaded,finish_available,cleanup_pending,extracted_files,extracted_bytes,(download_password IS NOT NULL) AS has_password,total_files,bytes,speed,current_filename,file_bytes,file_total,error,custom_fields,filename_position FROM jobs ORDER BY seq DESC LIMIT 200')}
                 from app.core.progress import progress_fields
                 current['downloads'] = [{**row, 'has_password': bool(row['has_password']), 'cleanup_pending': bool(row['cleanup_pending']), 'custom_fields': json.loads(row['custom_fields']), **progress_fields(row)} for row in current['downloads']]
                 encoded = json.dumps(current)

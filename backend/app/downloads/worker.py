@@ -143,7 +143,7 @@ def run(spec):
     PixeldrainExtractor._available = available
     completed_bytes = 0
     current_bytes = 0
-    files = skipped = previously_downloaded = 0
+    files = skipped = previously_downloaded = filtered_files = 0
     last = 0.0
     class Events(output.NullOutput):
         def phase(self, value):
@@ -195,15 +195,41 @@ def run(spec):
         except ArchiveError as exc:
             emit(error=str(exc));return 1
     validate_url(spec['url'])
+    from app.downloads.filters import Inspector,evaluate,requires_probe,is_video
+    from app.downloads.probe import local_metadata,describe,measurements
+    from app.downloads.selection import file_identity
+    filters=settings.get('file_filters') or {}
+    inspector=Inspector(archive) if filters.get('enabled') else None
+    class FilteredFile(Exception):pass
+    from app.downloads.staging import remove_published_sources
+    check_completed=filters.get('enabled') and (filters.get('verify_after_download') or filters.get('min_size') or filters.get('max_size'))
+    if check_completed:
+        from gallery_dl.path import PathFormat
+        native_finalize=PathFormat.finalize
+        def checked_finalize(pathfmt,*args,**kwargs):
+            source=Path(pathfmt.temppath or pathfmt.realpath)
+            if source.is_file():
+                if source.is_symlink() or not source.resolve().is_relative_to(root):raise PermissionError('Invalid inspection path')
+                known=pathfmt.kwdict.get('_magpie_filter_info') or measurements(pathfmt.kwdict)
+                completed_policy=filters
+                if filters.get('verify_after_download'):
+                    if is_video(pathfmt.kwdict):known.update({k:v for k,v in local_metadata(source).items() if v is not None})
+                else:completed_policy={**filters,'min_duration':0,'max_duration':0,'qualities':[],'orientations':[]}
+                info=describe({**known,'size':source.stat().st_size})
+                if not evaluate(completed_policy,pathfmt.kwdict,info):
+                    remove_published_sources(root,[source.relative_to(root)])
+                    raise FilteredFile()
+            return native_finalize(pathfmt,*args,**kwargs)
+        PathFormat.finalize=checked_finalize
     selected_seen=set()
     if selected:emit(total_files=len(selected))
     videos_seen = 0
     filester_count = None
     class AlbumDownloadJob(job.DownloadJob):
         def handle_url(self, url, metadata):
-            nonlocal videos_seen, skipped
+            nonlocal videos_seen, skipped, filtered_files, completed_bytes, current_bytes
             if selected:
-                from app.downloads.selection import file_identity,file_available
+                from app.downloads.selection import file_available
                 key=file_identity(self.extractor.category,url,metadata)
                 if key not in selected:return
                 if key in selected_seen:return
@@ -222,9 +248,27 @@ def run(spec):
                 skipped += 1
                 emit(skipped=skipped)
                 return
+            info=describe(measurements(metadata))
+            if inspector:
+                if requires_probe(filters,metadata,info):emit(phase='inspecting',speed=None)
+                info=inspector.inspect(file_identity(self.extractor.category,url,metadata),url,metadata,self.extractor.session,filters)
+                emit(phase='downloading',speed=None)
+                accepted=evaluate(filters,metadata,info,defer_unknown=filters.get('verify_after_download',False))
+                if accepted is False:
+                    skipped+=1;filtered_files+=1
+                    emit(skipped=skipped,filtered_files=filtered_files,file_bytes=None,file_total=None,speed=None)
+                    return
             title=gallery_name(metadata) or getattr(self,'_magpie_gallery','')
             if title:metadata['_magpie_gallery']=title
-            return super().handle_url(url, metadata)
+            metadata['_magpie_filter_info']=info
+            before={str(p) for p in root.rglob('*') if p.is_file()} if check_completed else set()
+            try:return super().handle_url(url, metadata)
+            except FilteredFile:
+                for path in root.rglob('*'):
+                    if str(path) not in before and path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(root):remove_published_sources(root,[path.relative_to(root)])
+                skipped+=1;filtered_files+=1;completed_bytes+=current_bytes;current_bytes=0
+                emit(phase='downloading',skipped=skipped,filtered_files=filtered_files,bytes=completed_bytes,file_bytes=None,file_total=None,speed=None,current_filename=None)
+                return
 
         def handle_directory(self, metadata):
             if self.extractor.category == 'filester' and self.extractor.subcategory == 'folder':
