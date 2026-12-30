@@ -3,7 +3,7 @@ import { afterEach,beforeEach,it,expect,vi } from 'vitest';
 import DownloadForm from './DownloadForm';
 import { api } from '../services/api';
 vi.mock('../services/api',()=>({api:vi.fn()}));
-beforeEach(()=>{HTMLDialogElement.prototype.showModal=vi.fn(function(this:HTMLDialogElement){this.setAttribute('open','');});});
+beforeEach(()=>{HTMLElement.prototype.scrollIntoView=vi.fn();HTMLDialogElement.prototype.showModal=vi.fn(function(this:HTMLDialogElement){this.setAttribute('open','');});});
 afterEach(()=>{cleanup();vi.resetAllMocks();});
 const destination={id:'pictures',name:'Pictures',path:'/downloads/pictures',description:'',icon:'folder',is_default:true,organisation:'inherit',accessible:true,writable:true} as const;
 function form(){const created=vi.fn();render(<DownloadForm destinations={[destination]} onCreated={created} onManage={vi.fn()}/>);fireEvent.change(screen.getByLabelText('What caught your eye?'),{target:{value:'https://example.com/gallery'}});return created;}
@@ -101,4 +101,36 @@ it('sends per-download filter checkboxes to both preview and queue',async()=>{
  await waitFor(()=>expect(created).toHaveBeenCalledOnce());
  expect(api).toHaveBeenCalledWith('/downloads/preview','POST',expect.objectContaining({file_filters:expect.objectContaining({enabled:true,orientations:['landscape']})}));
  expect(api).toHaveBeenLastCalledWith('/downloads','POST',expect.objectContaining({file_filters:expect.objectContaining({enabled:true,orientations:['landscape']})}));
+});
+
+it('queues comma-separated links with the explicitly selected destination',async()=>{
+ vi.mocked(api).mockResolvedValue({single_file:true});const created=vi.fn();
+ render(<DownloadForm destinations={[destination,{...destination,id:'vice',name:'Vice',path:'/downloads/vice',is_default:false}]} onCreated={created} onManage={vi.fn()}/>);
+ fireEvent.click(screen.getByRole('combobox',{name:'Save to'}));fireEvent.click(screen.getByRole('option',{name:/Vice/}));
+ fireEvent.change(screen.getByLabelText('What caught your eye?'),{target:{value:' https://example.com/one, https://example.com/two '}});
+ fireEvent.change(screen.getByLabelText(/Tag \(optional\)/),{target:{value:'Nature'}});
+ fireEvent.click(screen.getByRole('button',{name:'Pluck'}));
+ await waitFor(()=>expect(created).toHaveBeenCalledTimes(2));
+ expect(vi.mocked(api).mock.calls.filter(call=>call[0]==='/downloads').map(call=>call[2])).toEqual(['one','two'].map(name=>({url:`https://example.com/${name}`,destination_id:'vice',custom_fields:{tag:'Nature'},filename_position:'start'})));
+});
+it('retains unqueued links on cancellation and locks the destination while checking',async()=>{
+ let resolve!:(value:unknown)=>void;vi.mocked(api).mockImplementationOnce(()=>new Promise(r=>{resolve=r;}));form();
+ fireEvent.change(screen.getByLabelText('What caught your eye?'),{target:{value:'https://example.com/one,https://example.com/two'}});
+ fireEvent.click(screen.getByRole('button',{name:'Pluck'}));expect(screen.getByRole('combobox',{name:'Save to'})).toBeDisabled();
+ fireEvent.click(await screen.findByRole('button',{name:'Cancel'}));
+ expect(screen.getByLabelText('What caught your eye?')).toHaveValue('https://example.com/one, https://example.com/two');
+ resolve({single_file:true});await waitFor(()=>expect(api).toHaveBeenCalledTimes(1));
+});
+it('validates all links before submitting any',async()=>{
+ form();fireEvent.change(screen.getByLabelText('What caught your eye?'),{target:{value:'https://example.com/one,broken'}});
+ fireEvent.click(screen.getByRole('button',{name:'Pluck'}));
+ expect(await screen.findByRole('alert')).toHaveTextContent('valid HTTP or HTTPS links');expect(api).not.toHaveBeenCalled();
+});
+it('keeps album selection and retains the next link if queueing fails',async()=>{
+ vi.mocked(api).mockResolvedValueOnce({preview_id:'p',title:'Album',files:[{id:'a',name:'a.jpg',size:5,available:true}]}).mockResolvedValueOnce({}).mockResolvedValueOnce({single_file:true}).mockRejectedValueOnce(new Error('Queue full'));
+ const created=form();fireEvent.change(screen.getByLabelText('What caught your eye?'),{target:{value:'https://example.com/one,https://example.com/two'}});
+ fireEvent.click(screen.getByRole('button',{name:'Pluck'}));fireEvent.click(await screen.findByRole('button',{name:'Download selected (1)'}));
+ await waitFor(()=>expect(created).toHaveBeenCalledOnce());await waitFor(()=>expect(screen.getAllByRole('alert')[0]).toHaveTextContent('Queue full'));
+ expect(screen.getByLabelText('What caught your eye?')).toHaveValue('https://example.com/two');
+ expect(api).toHaveBeenCalledWith('/downloads','POST',expect.objectContaining({url:'https://example.com/one',preview_id:'p',selected_files:['a']}));
 });

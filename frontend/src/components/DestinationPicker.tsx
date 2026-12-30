@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Folder, Image, Box, Star, Video, Film, Music, Headphones, Camera, Heart } from "lucide-react";
 import { Destination } from "../services/api";
 const icons: Record<string, typeof Folder> = { folder:Folder, image:Image, box:Box, star:Star, video:Video, film:Film, music:Music, headphones:Headphones, camera:Camera, heart:Heart };
-export default function DestinationPicker({ destinations, value, onChange }: { destinations:Destination[]; value:string; onChange:(id:string)=>void }) {
+export default function DestinationPicker({ destinations, value, onChange, disabled=false }: { destinations:Destination[]; value:string; onChange:(id:string)=>void; disabled?:boolean }) {
   const [open,setOpen] = useState(false), [index,setIndex] = useState(0);
   const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null);
   const selected = destinations.find(d => d.id === value);
@@ -17,7 +17,7 @@ export default function DestinationPicker({ destinations, value, onChange }: { d
   function show() { setIndex(Math.max(0,destinations.findIndex(d => d.id === value && d.writable))); setOpen(true); }
   function choose(i:number) { if (destinations[i]?.writable) { onChange(destinations[i].id); setOpen(false); trigger.current?.focus(); } }
   return <div className="destination-picker" ref={root} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOpen(false); }}>
-    <button ref={trigger} type="button" className="destination-trigger" role="combobox" aria-label="Save to" aria-haspopup="listbox" aria-expanded={open} aria-controls="destination-options" aria-activedescendant={open ? `destination-option-${index}` : undefined}
+    <button disabled={disabled} ref={trigger} type="button" className="destination-trigger" role="combobox" aria-label="Save to" aria-haspopup="listbox" aria-expanded={open} aria-controls="destination-options" aria-activedescendant={open ? `destination-option-${index}` : undefined}
       onClick={() => open ? setOpen(false) : show()}
       onKeyDown={e => {
         if (["ArrowDown","ArrowUp","Home","End"].includes(e.key)) {
