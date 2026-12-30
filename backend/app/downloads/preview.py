@@ -47,6 +47,8 @@ def run(spec):
     config.set(('cache',),'file',str(root/'cache.sqlite3'))
     logging.disable(logging.CRITICAL)
     install_path_boundary(root,False,0);guard_network();landlock([root]);validate_url(spec['url'])
+    from app.downloads.bunkr import install_bunkr_support
+    install_bunkr_support()
     from app.downloads.routing import route_url
     route=route_url(spec['url'])
     if route['engine']=='yt-dlp':

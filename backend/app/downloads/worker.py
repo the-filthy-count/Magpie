@@ -296,6 +296,8 @@ def run(spec):
                 if type(count) is int and count > 0:
                     emit(total_files=len(selected) if selected else count)
             return super().handle_directory(metadata)
+    from app.downloads.bunkr import install_bunkr_support
+    install_bunkr_support()
     from app.downloads.routing import route_url
     routing = route_url(spec['url'])
     engine = routing['engine']
